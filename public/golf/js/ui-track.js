@@ -221,6 +221,12 @@ function draw() {
   if (T.target) { g.strokeStyle = '#ffc24d'; g.beginPath(); g.moveTo(T.target[0] - 10 * k, T.target[1]); g.lineTo(T.target[0] + 10 * k, T.target[1]); g.moveTo(T.target[0], T.target[1] - 10 * k); g.lineTo(T.target[0], T.target[1] + 10 * k); g.stroke(); if (T.ball) { g.setLineDash([4 * k, 8 * k]); g.beginPath(); g.moveTo(T.ball[0], T.ball[1]); g.lineTo(T.target[0], T.target[1]); g.stroke(); g.setLineDash([]); } }
   if (T.step === 'review') {
     if (T.res && T.cam) { const path = projectFlight(T.cam, T.res.L, T.z0); g.strokeStyle = '#ff5a4d'; g.lineWidth = 3 * k; g.beginPath(); path.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
+    if (T.showC && T.det?.cands) { // what the detector saw in this frame: grey boxes = moving things it considered
+      const k0 = T.det.candFrames ? T.det.candFrames.indexOf(T.idx) : T.idx - T.det.impact;
+      g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 1 * k;
+      for (const b of T.det.cands[k0] || []) g.strokeRect(b.x - b.w / 2 - 2, b.y - b.h / 2 - 2, b.w + 4, b.h + 4);
+      g.lineWidth = 2 * k;
+    }
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
@@ -240,12 +246,13 @@ function controls() {
       <label class="f"><span>Slow-motion</span><select id="fslow">${[[1, 'Normal speed'], [2, '2× slow'], [4, '4× slow'], [8, '8× slow']].map(([x, n]) => `<option value="${x}" ${x === s.slowmo ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <div class="row">${B('use', 'Impact is about here →', 'pri grow')}${B('cam', 'Live camera')}</div>`;
   else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="width:64px;text-align:right"></span></div>
-      <div class="row" style="margin-top:6px"><span class="mut small grow">Wrong track? Tap the ball in a frame to correct it.</span>${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
+      <div class="row" style="margin-top:6px"><span class="mut small grow">Wrong track? Tap the ball in a frame to correct it.</span>${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
   el.innerHTML = h;
   const on1 = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };
   on1('cam', startCam); on1('imp', () => $('#tfile', view()).click()); on1('arm', arm); on1('stop', stopCam);
   on1('re', () => { T.ball = T.target = null; set('mark'); }); on1('dis', () => { T.cap.disarm(); set('mark', ''); });
   on1('an', () => { set('busy', 'Analysing…'); setTimeout(analyze, 30); }); on1('use', extract);
+  on1('cands', () => { T.showC = !T.showC; controls(); draw(); });
   on1('clr', () => { T.obs = []; T.res = null; T.fit = null; $('#tres', view()).innerHTML = ''; draw(); }); on1('new', again);
   const ff = $('#ffps', el); if (ff) { ff.onchange = () => { s.fileFps = +ff.value; persist(); }; $('#fslow', el).onchange = (e) => { s.slowmo = +e.target.value; persist(); }; }
   const fr = $('#fr', el); if (fr) { const lab = () => ($('#frn', el).textContent = `frame ${T.idx + 1}${T.det && T.idx === T.det.impact ? ' ⚡' : ''}`); fr.oninput = () => { T.idx = +fr.value; lab(); draw(); }; lab(); }
