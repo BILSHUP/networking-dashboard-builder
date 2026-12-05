@@ -1,0 +1,179 @@
+// The self-improving part: everything here is recomputed from the shot log, so each confirmed
+// landing spot immediately sharpens club distances, dispersion, and the camera-model corrections.
+import { simulate, typicalLaunch, DEG } from './physics.js';
+import { SKILL } from './store.js';
+
+const mean = (a) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
+const sd = (a) => { if (a.length < 2) return 0; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); };
+const median = (a) => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+export const stat = { mean, sd, median, clamp };
+
+// Mishits that shouldn't define "how far this club goes".
+const BAD_CONTACT = new Set(['top', 'fat', 'shank']);
+
+// Effect of a tagged shot shape / contact on distance and direction, used when there is no camera data.
+// lat = offline as a fraction of distance (+ right for a right-hander), d = distance multiplier.
+export const SHAPES = {
+  straight: { lat: 0, d: 1 }, fade: { lat: 0.04, d: 0.98 }, draw: { lat: -0.04, d: 1.01 },
+  slice: { lat: 0.14, d: 0.9 }, hook: { lat: -0.13, d: 0.95 }, push: { lat: 0.08, d: 0.99 }, pull: { lat: -0.08, d: 1 },
+};
+export const CONTACTS = {
+  solid: 1, thin: 0.88, toe: 0.9, heel: 0.9, fat: 0.6, top: 0.25, shank: 0.4, sky: 0.6,
+};
+
+/** Best-known result of a shot: the confirmed landing if there is one, else the camera prediction. */
+export function result(shot) {
+  if (shot.actual && shot.actual.excluded && shot.source !== 'camera') return null; // "estimate is right" on a manual log adds no information
+  if (shot.actual && shot.actual.total != null) return { total: shot.actual.total, lateral: shot.actual.lateral ?? 0, known: 'actual' };
+  if (shot.source === 'camera' && shot.predicted) return { total: shot.predicted.total, lateral: shot.predicted.lateral, known: 'camera' };
+  return null;
+}
+
+const baseFactor = (state) => SKILL[state.settings.skill] ?? 0.82;
+const full = (s) => s.swing !== 'partial';
+
+/** Model distance for a club at a given player speed factor, still air, sea level. */
+export function modelTotal(club, factor) {
+  const r = simulate(typicalLaunch(club, factor));
+  return { total: r.total, carry: r.carry };
+}
+
+/**
+ * Player "strength": how the golfer's real distances compare with the baseline model, pooled over
+ * every club. Lets a handful of 7-iron shots improve the predictions for clubs never yet hit.
+ */
+export function strength(state) {
+  const f = baseFactor(state), ratios = [];
+  const byId = Object.fromEntries(state.clubs.map((c) => [c.id, c]));
+  const cache = {};
+  for (const s of state.shots) {
+    const c = byId[s.clubId];
+    if (!c || !s.actual || s.actual.excluded || !(s.actual.total > 3) || !full(s) || BAD_CONTACT.has(s.contact)) continue;
+    cache[c.id] ??= modelTotal(c, f).total;
+    ratios.push(clamp(s.actual.total / cache[c.id], 0.5, 1.6));
+  }
+  const n = ratios.length, k = 4;
+  return { value: n ? (median(ratios) * n + k) / (n + k) : 1, n };
+}
+
+export function clubStats(state, clubId) {
+  const shots = state.shots.filter((s) => s.clubId === clubId && full(s));
+  // a "landing" marked behind or on top of the start point is a mis-tap or a ricochet, not a club distance
+  const res = shots.map((s) => ({ s, r: result(s) })).filter((x) => x.r && x.r.total > 3);
+  const good = res.filter((x) => !BAD_CONTACT.has(x.s.contact));
+  const tot = good.map((x) => x.r.total), lat = good.map((x) => x.r.lateral);
+  const m = mean(tot), s = sd(tot);
+  const latAng = good.map((x) => Math.atan2(x.r.lateral, Math.max(1, x.r.total)) / DEG);
+  const n = good.length;
+  // Consistency 0-100: blends distance spread (CV) and directional spread.
+  let consistency = null;
+  if (n >= 3) {
+    const cv = s / Math.max(1, m), angSd = sd(latAng);
+    consistency = Math.round(clamp(100 - cv * 100 * 4 - angSd * 3.5, 0, 100));
+  }
+  const sorted = [...tot].sort((a, b) => a - b);
+  const q = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0);
+  return {
+    n, nAll: shots.length, nConfirmed: good.filter((x) => x.r.known === 'actual').length,
+    mean: m, median: median(tot), sd: s, min: sorted[0] ?? 0, max: sorted[sorted.length - 1] ?? 0, p20: q(0.2), p80: q(0.8),
+    latMean: mean(lat), latSd: sd(lat), angMean: mean(latAng), angSd: sd(latAng),
+    missRight: n ? lat.filter((x) => x > Math.max(4, 0.04 * m)).length / n : 0,
+    missLeft: n ? lat.filter((x) => x < -Math.max(4, 0.04 * m)).length / n : 0,
+    mishits: res.length ? (res.length - good.length) / res.length : 0,
+    consistency, points: res.map((x) => ({ total: x.r.total, lateral: x.r.lateral, known: x.r.known, bad: BAD_CONTACT.has(x.s.contact), ts: x.s.ts })),
+  };
+}
+
+/** Expected result for a club right now: the player's own data, shrunk toward the model when data is thin. */
+export function expected(state, club, env) {
+  const st = clubStats(state, club.id), str = strength(state);
+  const base = modelTotal(club, baseFactor(state));
+  const prior = base.total * str.value, k = 3;
+  const total = (st.n * st.mean + k * prior) / (st.n + k);
+  const sdPrior = total * 0.09, latSdPrior = total * 0.08;
+  const sdv = st.n >= 3 ? (st.n * st.sd + k * sdPrior) / (st.n + k) : sdPrior;
+  const latSd = st.n >= 3 ? (st.n * st.latSd + k * latSdPrior) / (st.n + k) : latSdPrior;
+  const latMean = st.n >= 3 ? (st.n * st.latMean) / (st.n + k) : 0;
+  let playsFactor = 1;
+  if (env) {
+    const l = typicalLaunch(club, baseFactor(state) * str.value);
+    playsFactor = simulate(l, env).total / Math.max(1, simulate(l).total);
+  }
+  return {
+    total: total * playsFactor, still: total, carry: total * (base.carry / base.total) * playsFactor,
+    sd: sdv, latSd, latMean, n: st.n, playsFactor, source: st.n >= 3 ? 'yours' : st.n ? 'blend' : 'model',
+  };
+}
+
+/**
+ * Camera-model corrections learned from shots that have BOTH a raw camera prediction and a confirmed
+ * landing. distRatio multiplies predicted distance; angBias (deg, + right) is added to direction.
+ * Per-club values are shrunk toward the global value, the global toward "no correction".
+ */
+export function corrections(state, clubId) {
+  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded);
+  const calc = (list, k, d0, a0) => {
+    const d = list.map((s) => clamp(s.actual.total / Math.max(1, s.raw.total), 0.6, 1.6));
+    const a = list.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
+    const n = list.length;
+    return { distRatio: (median(d) * n + d0 * k) / (n + k), angBias: (median(a) * n + a0 * k) / (n + k), n };
+  };
+  const g = calc(rows, 5, 1, 0);
+  if (!clubId) return g;
+  const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.angBias);
+  return { ...c, global: g };
+}
+
+/**
+ * Predict where a shot finished.
+ * launch = measured launch conditions (camera) or null (manual log -> uses club history + tagged shape).
+ * Returns metres: total/carry along the aim line, lateral (+ right), plus 1-sigma uncertainty.
+ */
+export function predict(state, club, launch, env, tags = {}) {
+  const exp = expected(state, club, env);
+  const mirror = state.settings.hand === 'L' ? -1 : 1;
+  if (launch) {
+    const sim = simulate(launch, env || {});
+    const cor = corrections(state, club.id);
+    const ang = Math.atan2(sim.totalLateral, Math.max(1, sim.totalX)) + cor.angBias * DEG;
+    const total = sim.total * cor.distRatio;
+    const conf = clamp(cor.n / 8, 0, 1); // more confirmed shots -> tighter ellipse
+    return {
+      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: sim.carry * cor.distRatio,
+      sdAlong: Math.max(4, total * (0.1 - 0.04 * conf)), sdLat: Math.max(4, total * (0.09 - 0.03 * conf)),
+      raw: { total: sim.total, lateral: sim.totalLateral, carry: sim.carry }, sim, cor,
+    };
+  }
+  const sh = SHAPES[tags.shape] || null, ct = CONTACTS[tags.contact] ?? 1;
+  const partial = tags.swing === 'partial' ? 0.6 : 1;
+  const total = exp.total * (sh ? sh.d : 1) * ct * partial;
+  const lateral = sh ? sh.lat * mirror * total : exp.latMean * ct;
+  return { total, lateral, carry: total * 0.93, sdAlong: Math.max(5, exp.sd * 1.2), sdLat: Math.max(5, sh ? exp.latSd * 0.8 : exp.latSd * 1.2), raw: null, sim: null };
+}
+
+/** Rank clubs for a target distance (metres). Considers the player's own spread, not just the average. */
+export function recommend(state, distance, env) {
+  const out = [];
+  for (const club of state.clubs) {
+    if (!club.enabled || club.type === 'putter') continue;
+    const e = expected(state, club, env);
+    const miss = e.total - distance;
+    // expected absolute distance error given the player's spread with this club
+    const score = Math.sqrt(miss * miss + e.sd * e.sd);
+    out.push({ club, exp: e, miss, score });
+  }
+  out.sort((a, b) => a.score - b.score);
+  return out;
+}
+
+/** Prediction error over time (confirmed shots only) — the visible proof the model is learning. */
+export function accuracy(state) {
+  const rows = state.shots.filter((s) => s.predicted && s.actual && s.actual.total != null && !s.actual.excluded).sort((a, b) => a.ts - b.ts);
+  const errs = rows.map((s) => Math.hypot(s.predicted.total - s.actual.total, s.predicted.lateral - s.actual.lateral));
+  const half = Math.floor(errs.length / 2);
+  return {
+    n: errs.length, errs, mean: mean(errs),
+    first: half ? mean(errs.slice(0, half)) : null, recent: half ? mean(errs.slice(half)) : null,
+  };
+}

@@ -78,3 +78,36 @@ presence later, wrap it with Capacitor.
 
 ## Status
 Migrated from a static prototype. The demo uses fabricated data for illustration only.
+
+---
+
+## Caddie Cam (golf shot tracker) — `/golf`
+
+A second, fully separate app lives in `public/golf/` and is served at **`/golf`**. It is a
+static, installable web app (no build step, no API key, no server code) — all data stays in
+the browser's `localStorage`.
+
+| Tab | What it does |
+| --- | --- |
+| **Play** | Course search (OpenStreetMap), satellite map, front/centre/back yardages, tap-to-measure, shot-by-shot tracking, scoring and scorecards. |
+| **Track** | Phone camera (or an imported slow-mo clip) → ball detection → launch conditions → simulated flight and landing estimate. |
+| **Bag** | Per-club average, range, dispersion plot and a 0–100 consistency score. |
+| **Coach** | Club recommendation for a distance, swing-fault tips (slice, hook, push, pull, top, chunk, thin, shank, sky) and how much the model has learned. |
+
+How the pieces fit (`public/golf/js/`):
+
+- `physics.js` — drag + Magnus-lift ball flight with wind and air density; tuned to TrackMan PGA Tour averages.
+- `detect.js` — impact detection, three-frame differencing and beam-search track linking.
+- `fit.js` — pinhole camera model; fits launch speed/angles so the simulated flight matches the tracked pixels.
+- `learn.js` — club stats, player-strength pooling and the camera-model corrections learned from confirmed landings.
+- `tips.js` — shot-shape / contact classification and the coaching content.
+- `course.js` — Overpass (course + holes), Nominatim (search), Open-Meteo (weather).
+
+```bash
+npm run test:golf      # physics, tracking, learning and course-parsing tests
+npx serve public       # then open /golf/index.html  (camera + GPS need HTTPS or localhost)
+```
+
+Camera and GPS only work over HTTPS (Vercel) or `localhost`. Browsers usually deliver 30–60 fps
+from the live camera; for best tracking record in the phone's slow-motion mode and use
+**Import video**.
