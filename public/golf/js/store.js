@@ -16,7 +16,7 @@ export function defaults() {
     settings: {
       units: 'yd', hand: 'R', skill: 'average', view: 'dtl',
       camDist: 3, camHeight: 1.0, eqFocal: 26, focalPx: null, teeHeight: 0,
-      procLong: 960, fileFps: 60, slowmo: 1, useGps: true,
+      procLong: 960, fileFps: 60, slowmo: 1, useGps: true, tracer: '#ff2d2d', tracerStats: true,
     },
     clubs: DEFAULT_CLUBS.map((c) => ({ ...c })),
     shots: [], rounds: [], activeRoundId: null, lastClubId: 'c6',

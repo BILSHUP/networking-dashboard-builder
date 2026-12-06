@@ -67,3 +67,5 @@ canvas.plot { width: 100%; background: #0d1f17; border-radius: 10px; display: bl
 .tip { border-left: 4px solid var(--warn); } .tip.high { border-left-color: var(--bad); } .tip.low { border-left-color: var(--blue); } .tip ul { margin: 6px 0 0; padding-left: 18px; } .tip li { margin-bottom: 5px; }
 table.sc { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } table.sc td, table.sc th { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: center; font-size: 13.5px; } table.sc th { color: var(--mut); font-weight: 600; }
 .under { color: var(--acc); font-weight: 700; } .over { color: var(--warn); } .stepper { display: flex; align-items: center; gap: 10px; } .stepper button { width: 38px; height: 38px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); font-size: 18px; } .stepper b { min-width: 22px; text-align: center; font-size: 18px; }
+
+.swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #0008; padding: 0; cursor: pointer; flex: none; } .swatch.on { outline: 2px solid #fff; outline-offset: 2px; }
