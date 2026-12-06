@@ -1,0 +1,152 @@
+// Camera geometry + launch-condition fitting.
+// Instead of converting pixels to speed with a single scale factor, we model the phone as a pinhole
+// camera at a known spot and search for the launch conditions whose simulated 3-D flight, projected
+// into the image, best matches the tracked ball positions. The same code handles both camera setups
+// (down-the-line and face-on), and club/player history enters as soft priors on what is hard to see.
+import { simulate, DEG } from './physics.js';
+
+/** Focal length in pixels from a 35mm-equivalent focal length (video = 16:9 crop of a 4:3 sensor). */
+export function focalPx(eqFocalMm, longSidePx) {
+  return (eqFocalMm / 43.27) * (longSidePx / 0.8);
+}
+
+/**
+ * Build the camera from the setup the golfer gave us.
+ * World: ball at origin, x toward target, y left, z up.
+ * o = { view:'dtl'|'faceon', hand:'R'|'L', f, W, H, dist (horizontal metres camera->ball), height (m),
+ *       ball:[u,v] pixel of the ball, target:[u,v] pixel of the aim point (dtl only, optional) }
+ */
+export function makeCamera(o) {
+  const cx = o.W / 2, cy = o.H / 2, f = o.f;
+  const xn = (o.ball[0] - cx) / f, yn = (o.ball[1] - cy) / f;
+  const norm = Math.hypot(1, xn, yn);
+  const K = (o.height * norm) / Math.hypot(o.dist, o.height);
+  const pitch = Math.asin(Math.max(-1, Math.min(1, K / Math.hypot(1, yn)))) - Math.atan(yn); // + = looking down
+  const off = (u, v) => { // horizontal bearing of a pixel ray relative to camera heading (+ = left / ccw)
+    const a = (u - cx) / f, b = (v - cy) / f;
+    return -Math.atan2(a, Math.cos(pitch) - b * Math.sin(pitch));
+  };
+  const bBall = off(o.ball[0], o.ball[1]);
+  let yaw, C;
+  const place = () => { C = [-o.dist * Math.cos(yaw + bBall), -o.dist * Math.sin(yaw + bBall), o.height]; };
+  if (o.view === 'faceon') {
+    // Camera faces the golfer, optical axis square to the target line.
+    yaw = (o.hand === 'L' ? -90 : 90) * DEG;
+    place();
+  } else {
+    const t = o.target || [cx, cy];
+    const bT = off(t[0], t[1]), far = o.targetDist || 180;
+    yaw = -bT; place();
+    for (let i = 0; i < 4; i++) { yaw = Math.atan2(-C[1], far - C[0]) - bT; place(); }
+  }
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cyw = Math.cos(yaw), syw = Math.sin(yaw);
+  const fw = [cp * cyw, cp * syw, -sp], rt = [syw, -cyw, 0], dn = [-sp * cyw, -sp * syw, -cp];
+  return {
+    C, yaw, pitch, f, cx, cy, W: o.W, H: o.H,
+    project(p) {
+      const q = [p[0] - C[0], p[1] - C[1], p[2] - C[2]];
+      const Z = q[0] * fw[0] + q[1] * fw[1] + q[2] * fw[2];
+      if (Z < 0.05) return null;
+      return [cx + (f * (q[0] * rt[0] + q[1] * rt[1])) / Z, cy + (f * (q[0] * dn[0] + q[1] * dn[1] + q[2] * dn[2])) / Z, Z];
+    },
+  };
+}
+
+/** Nelder–Mead simplex minimiser. */
+export function nelderMead(fn, x0, steps, { maxIter = 400, tol = 1e-6 } = {}) {
+  const n = x0.length;
+  let sim = [x0.slice()];
+  for (let i = 0; i < n; i++) { const p = x0.slice(); p[i] += steps[i]; sim.push(p); }
+  let fs = sim.map(fn);
+  for (let it = 0; it < maxIter; it++) {
+    const idx = fs.map((_, i) => i).sort((a, b) => fs[a] - fs[b]);
+    sim = idx.map((i) => sim[i]); fs = idx.map((i) => fs[i]);
+    if (Math.abs(fs[n] - fs[0]) < tol * (Math.abs(fs[0]) + tol)) break;
+    const c = new Array(n).fill(0);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) c[j] += sim[i][j] / n;
+    const at = (k) => c.map((cj, j) => cj + k * (sim[n][j] - cj));
+    const xr = at(-1), fr = fn(xr);
+    if (fr < fs[0]) { const xe = at(-2), fe = fn(xe); if (fe < fr) { sim[n] = xe; fs[n] = fe; } else { sim[n] = xr; fs[n] = fr; } }
+    else if (fr < fs[n - 1]) { sim[n] = xr; fs[n] = fr; }
+    else {
+      const xc = at(fr < fs[n] ? -0.5 : 0.5), fc = fn(xc);
+      if (fc < Math.min(fr, fs[n])) { sim[n] = xc; fs[n] = fc; }
+      else for (let i = 1; i <= n; i++) { sim[i] = sim[i].map((v, j) => sim[0][j] + 0.5 * (v - sim[0][j])); fs[i] = fn(sim[i]); }
+    }
+  }
+  let b = 0; for (let i = 1; i <= n; i++) if (fs[i] < fs[b]) b = i;
+  return { x: sim[b], f: fs[b] };
+}
+
+/**
+ * Fit launch conditions to a tracked ball path.
+ * obs    [{t,u,v}]  t = seconds after the last frame where the ball was still at rest
+ * cam    from makeCamera()
+ * prior  { ballSpeed, vla, spin, hla, spinAxis } typical launch for this club/player (+ learned tendencies)
+ * o      { view, frameGap (s between last-still frame and first moving frame), z0, sigmaPx }
+ */
+export function fitLaunch(obs, cam, prior, o = {}) {
+  const view = o.view || 'dtl', gap = o.frameGap ?? 1 / 60, z0 = (o.z0 ?? 0) + 0.0213, sig = o.sigmaPx ?? 2;
+  const n = obs.length, dur = n ? obs[n - 1].t - obs[0].t : 0;
+  // What the geometry can actually resolve in each setup.
+  const measured = {
+    vla: n >= 1,
+    speed: view === 'faceon' ? n >= 2 : n >= 4 && dur > 0.12,
+    hla: view === 'dtl' && n >= 2,
+    axis: view === 'dtl' && n >= 8 && dur > 0.7,
+  };
+  if (!n) return { launch: { ...prior }, measured: { vla: false, speed: false, hla: false, axis: false }, rms: null, n: 0 };
+  const sSpeed = prior.ballSpeed * (measured.speed ? (view === 'faceon' ? 0.5 : 0.3) : 0.08);
+  const sHla = measured.hla ? 20 : 0.5, sAxis = measured.axis ? 12 : 0.5, sVla = 12;
+  const tmax = obs[n - 1].t + 0.02, dt = 0.002;
+  const unpack = (x) => ({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3], t0: x[4] * gap });
+  const spinOf = (L) => Math.max(800, Math.min(12000, prior.spin * Math.pow(Math.max(0.3, L.ballSpeed / prior.ballSpeed), 0.9)));
+  const cost = (x) => {
+    const L = unpack(x);
+    let pen = 0;
+    if (L.ballSpeed < 2) pen += (2 - L.ballSpeed) ** 2 * 100;
+    if (L.ballSpeed > 95) pen += (L.ballSpeed - 95) ** 2 * 100;
+    if (x[4] < 0) pen += x[4] * x[4] * 400; if (x[4] > 1) pen += (x[4] - 1) ** 2 * 400;
+    if (L.vla < -8) pen += (L.vla + 8) ** 2; if (L.vla > 65) pen += (L.vla - 65) ** 2;
+    const sim = simulate({ ballSpeed: Math.max(1, L.ballSpeed), vla: L.vla, hla: L.hla, spin: spinOf(L), spinAxis: L.spinAxis }, { z0 }, { dt, maxT: tmax, noGround: false });
+    const pts = sim.pts;
+    let e = 0;
+    for (const ob of obs) {
+      const tau = Math.max(0, ob.t - L.t0), fi = Math.min(pts.length - 1.001, tau / dt), i = Math.max(0, Math.floor(fi)), fr = fi - i;
+      const a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)];
+      const p = cam.project([a.x + (b.x - a.x) * fr, a.y + (b.y - a.y) * fr, Math.max(0.0213, a.z + (b.z - a.z) * fr)]);
+      if (!p) { e += 1e4; continue; }
+      e += ((p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2) / (sig * sig);
+    }
+    e += ((L.ballSpeed - prior.ballSpeed) / sSpeed) ** 2 + ((L.vla - prior.vla) / sVla) ** 2;
+    e += ((L.hla - (prior.hla || 0)) / sHla) ** 2 + ((L.spinAxis - (prior.spinAxis || 0)) / sAxis) ** 2;
+    return e + pen;
+  };
+  // Multi-start over speed: the cost surface has a long valley between speed and impact time.
+  let best = null;
+  for (const k of [0.45, 0.75, 1, 1.3]) {
+    const x0 = [(prior.ballSpeed * k) / 10, prior.vla, prior.hla || 0, prior.spinAxis || 0, 0.5];
+    let r = nelderMead(cost, x0, [1, 4, 3, 3, 0.25], { maxIter: 350 });
+    r = nelderMead(cost, r.x, [0.3, 1, 1, 1, 0.1], { maxIter: 250 });
+    if (!best || r.f < best.f) best = r;
+  }
+  const L = unpack(best.x);
+  const launch = { ballSpeed: L.ballSpeed, vla: L.vla, hla: L.hla, spinAxis: L.spinAxis, spin: spinOf(L) };
+  // reprojection RMS (pixels)
+  const sim = simulate(launch, { z0 }, { dt, maxT: tmax });
+  let se = 0;
+  for (const ob of obs) {
+    const tau = Math.max(0, ob.t - L.t0), i = Math.min(sim.pts.length - 1, Math.round(tau / dt)), a = sim.pts[i];
+    const p = cam.project([a.x, a.y, Math.max(0.0213, a.z)]);
+    if (p) se += (p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2;
+  }
+  return { launch, measured, rms: Math.sqrt(se / n), n, t0: L.t0, duration: dur };
+}
+
+/** Project a simulated flight into the image (for drawing the fitted tracer over the video). */
+export function projectFlight(cam, launch, z0 = 0, maxT = 8) {
+  const sim = simulate(launch, { z0: z0 + 0.0213 }, { dt: 0.01, maxT });
+  const out = [];
+  for (const p of sim.pts) { const q = cam.project([p.x, p.y, Math.max(0.0213, p.z)]); if (q) out.push(q); }
+  return out;
+}

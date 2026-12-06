@@ -2,6 +2,10 @@
 const nextConfig = {
   // The builder + demo are served as static files from /public.
   // Make sure the service worker is served with the right scope/headers.
+  // Caddie Cam (golf shot tracker) is a static app in /public/golf.
+  async redirects() {
+    return [{ source: "/golf", destination: "/golf/index.html", permanent: false }];
+  },
   async headers() {
     return [
       {

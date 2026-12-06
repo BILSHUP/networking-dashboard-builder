@@ -1,6 +1,6 @@
 // Minimal service worker — enough to make the app installable and resilient offline.
 // Strategy: never touch /api/* (always live), network-first for pages, cache-first for static assets.
-const CACHE = "ndb-v1";
+const CACHE = "ndb-v2";
 const PRECACHE = [
   "/",
   "/networking-builder.html",
@@ -31,6 +31,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   // Never cache API calls — they must always hit the server.
   if (url.pathname.startsWith("/api/")) return;
+  // The golf app (/golf/) manages its own freshness — never serve it cache-first.
+  if (url.pathname.startsWith("/golf")) return;
   // Only handle same-origin requests.
   if (url.origin !== self.location.origin) return;
 
