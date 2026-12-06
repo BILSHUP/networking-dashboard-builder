@@ -3,7 +3,7 @@
 // Needs ffmpeg + ffprobe on PATH. See golf-tests/clips/README.md for the full workflow.
 //
 //   One clip:   node golf-tests/clip.mjs my-swing.mov --ball 812,1530 [--target 840,600] [--view dtl|faceon]
-//                    [--hand R|L] [--slowmo 8] [--start 1.2] [--dur 2.5] [--proc 960] [--out golf-tests/out]
+//                    [--hand R|L] [--slowmo 8] [--ballR px] [--start 1.2] [--dur 2.5] [--proc 960] [--out golf-tests/out]
 //   Find coords: node golf-tests/clip.mjs my-swing.mov --grid [--start 1.2]   (writes a frame with a pixel grid)
 //   Regression: node golf-tests/clip.mjs              (runs every golf-tests/clips/*.json whose video exists)
 //               node golf-tests/clip.mjs --save        (same, and records today's result as the expected one)
@@ -109,7 +109,7 @@ export async function runClip(spec, { out, quiet, video = true } = {}) {
   const sc = W / info.w, ball = spec.ball.map((v) => v * sc), target = spec.target ? spec.target.map((v) => v * sc) : null;
   const view = spec.view || 'dtl', hand = spec.hand || 'R';
   const camDist = Number(spec.camDist ?? 3), camHeight = Number(spec.camHeight ?? 1), f = focalPx(Number(spec.eqFocal ?? 26), Math.max(W, H));
-  const ballR = Math.max(2, (f * 0.0213) / Math.hypot(camDist, camHeight));
+  const ballR = spec.ballR ? Number(spec.ballR) * sc : Math.max(2, (f * 0.0213) / Math.hypot(camDist, camHeight));
   const t0 = Date.now();
   const det = detectShot(frames, W, H, ball, { view, hand, ballR });
   const ms = Date.now() - t0;
@@ -184,7 +184,7 @@ async function main() {
       return;
     }
     if (!a.ball) { console.error('Give the ball position: --ball x,y (video pixels). Use --grid to find it.'); process.exit(2); }
-    const spec = { name, file, ball: pair(a.ball), target: pair(a.target), view: a.view, hand: a.hand, slowmo: a.slowmo, start: a.start, dur: a.dur, proc: a.proc, camDist: a.camDist, camHeight: a.camHeight, eqFocal: a.eqFocal };
+    const spec = { name, file, ball: pair(a.ball), target: pair(a.target), view: a.view, hand: a.hand, slowmo: a.slowmo, start: a.start, dur: a.dur, proc: a.proc, camDist: a.camDist, camHeight: a.camHeight, eqFocal: a.eqFocal, ballR: a.ballR };
     const res = await runClip(spec, { out, video: !a['no-video'] });
     console.log(`  → ${path.join(out, name)}-track.png / .mp4 / .json`);
     if (a.save) {
@@ -214,9 +214,12 @@ async function main() {
       fs.writeFileSync(path.join(CLIPS, f), JSON.stringify(raw, null, 1));
     }
     const bad = check(res, spec.expect);
-    console.log(`${bad.length ? '✗' : '✓'} ${spec.name}: impact ${res.impact ?? '-'}, ${res.track?.length ?? 0} pts${res.launch ? `, ${res.launch.ballSpeedMph} mph ${res.launch.vla}°/${res.launch.hla}°` : ''} (${res.ms} ms)`);
+    const known = spec.knownFail && bad.length;
+    console.log(`${known ? '~' : bad.length ? '✗' : '✓'} ${spec.name}: impact ${res.impact ?? '-'}, ${res.track?.length ?? 0} pts${res.launch ? `, ${res.launch.ballSpeedMph} mph ${res.launch.vla}°/${res.launch.hla}°` : ''} (${res.ms} ms)`);
     for (const b of bad) console.log('    ' + b);
-    if (bad.length) fail++;
+    if (known) console.log('    (known failure, not counted — see the note in its .json)');
+    else if (bad.length) fail++;
+    else if (spec.knownFail) console.log('    now passes — remove "knownFail" from its .json');
   }
   console.log(`${ran - fail}/${ran} clips pass`);
   if (fail) process.exitCode = 1;
