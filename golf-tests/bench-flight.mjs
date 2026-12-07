@@ -1,7 +1,7 @@
 // Flight-model and flight-fitter benchmark on real radar-tracked shots (see radar.mjs for the data).
 //   node golf-tests/bench-flight.mjs [--split test|train|all] [--only physics|camera] [--truth frozen|model|cubic]
 //     [--limit N] [--json out.json] [--fit '<json fitLaunch options>'] [--cam-err 0.06] [--outliers 0.05] [--px-noise 1.5]
-//     [--club-spread 0.08] [--scenarios 0,1,..]
+//     [--club-spread 0.08] [--mishits 0.15] [--scenarios 0,1,..]
 // physics: launch speed/angle/spin straight from the radar -> simulated carry, apex, hang time vs the radar.
 // camera:  the real radar flight is filmed by a simulated phone (pixel noise, a few detector outliers, a camera
 //          set up slightly differently from what the golfer typed in) and the ball is lost after a while; the
@@ -16,7 +16,7 @@ const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ?
 if (!radarAvailable()) { console.error(`Radar data missing: ${RADAR_CSV}\nSee golf-tests/radar.mjs for the one-line download.`); process.exit(2); }
 const split = arg('split', 'test'), only = arg('only', ''), limit = +arg('limit', 0);
 const FIT_OPT = JSON.parse(arg('fit', '{}')); // extra fitLaunch options, e.g. --fit '{"huber":3}'
-const SPREAD = +arg('club-spread', 0.08); // golfer's shot-to-shot carry spread with one club
+const SPREAD = +arg('club-spread', 0.08), MISHITS = +arg('mishits', 0.15); // golfer's shot-to-shot carry spread with one club
 TRUTH.mode = arg('truth', 'frozen'); // how the unseen first 0.35 s is filled in, see radar.mjs
 const CAM_ERR = +arg('cam-err', 0.06), OUTLIERS = +arg('outliers', 0.05), PX = +arg('px-noise', 1.5), SCN = arg('scenarios', '');
 let shots = loadRadar(split);
@@ -112,7 +112,8 @@ export function priorFor(s, seed) {
   const r = rng(seed * 7 + 3), carry = Math.hypot(s.land.x, s.land.y);
   const able = SKILLS.filter((f) => carryOf(BAG[0], f) >= carry * 0.9);
   const f = (able.length ? able : [1.0])[Math.floor(r() * (able.length || 1))];
-  const want = carry * (1 + gauss(r) * SPREAD);
+  // mishits: the golfer took a club meant to go ~35 % further and caught it thin, so the prior is far too fast
+  const want = carry * (1 + gauss(r) * SPREAD) * (r() < MISHITS ? 1.35 : 1);
   let best = BAG[0];
   for (const c of BAG) if (Math.abs(carryOf(c, f) - want) < Math.abs(carryOf(best, f) - want)) best = c;
   return typicalLaunch(best, f);

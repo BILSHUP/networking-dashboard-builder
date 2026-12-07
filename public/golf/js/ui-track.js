@@ -153,7 +153,9 @@ function compute() {
   const p = curPos(), h = curHole();
   const env = envFor(p && h?.pin ? bearing(p, h.pin) : null) || {};
   const L = launchWithTags();
-  T.res = { L, sim: simulate(L, env), env };
+  // the tracer follows the pure fit so it sits on the tracked ball; distances use the prior-blended launch
+  const Lt = T.fit.track ? { ...L, ballSpeed: T.fit.track.ballSpeed, vla: T.fit.track.vla, spin: T.fit.track.spin } : L;
+  T.res = { L, Lt, sim: simulate(L, env), env };
   results();
 }
 
@@ -223,7 +225,7 @@ function draw() {
   if (T.ball) { g.strokeStyle = '#62e07a'; g.beginPath(); g.arc(T.ball[0], T.ball[1], 9 * k, 0, 7); g.stroke(); }
   if (T.target) { g.strokeStyle = '#ffc24d'; g.beginPath(); g.moveTo(T.target[0] - 10 * k, T.target[1]); g.lineTo(T.target[0] + 10 * k, T.target[1]); g.moveTo(T.target[0], T.target[1] - 10 * k); g.lineTo(T.target[0], T.target[1] + 10 * k); g.stroke(); if (T.ball) { g.setLineDash([4 * k, 8 * k]); g.beginPath(); g.moveTo(T.ball[0], T.ball[1]); g.lineTo(T.target[0], T.target[1]); g.stroke(); g.setLineDash([]); } }
   if (T.step === 'review') {
-    if (T.res && T.cam) { const path = projectFlight(T.cam, T.res.L, T.z0); g.strokeStyle = '#ff5a4d'; g.lineWidth = 3 * k; g.beginPath(); path.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
+    if (T.res && T.cam) { const path = projectFlight(T.cam, T.res.Lt || T.res.L, T.z0); g.strokeStyle = '#ff5a4d'; g.lineWidth = 3 * k; g.beginPath(); path.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
     if (T.showC && T.det?.cands) { // what the detector saw in this frame: grey boxes = moving things it considered
       const k0 = T.det.candFrames ? T.det.candFrames.indexOf(T.idx) : T.idx - T.det.impact;
       g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 1 * k;
