@@ -107,7 +107,9 @@ function tap(e) {
     const base = T.det.impact != null ? T.det.impact : 1;
     if (T.idx < base) return toast('Step forward to a frame after impact, then tap the ball.');
     T.obs = T.obs.filter((o) => o.frame !== T.idx);
-    T.obs.push({ t: T.frames[T.idx].t - T.det.tStill, u: p[0], v: p[1], frame: T.idx, manual: true });
+    // the fit works in the first frame's pixels; on a moving camera the tap is in this frame's own pixels
+    const q = T.det.toRef ? T.det.toRef(T.idx, p[0], p[1]) : p;
+    T.obs.push({ t: T.frames[T.idx].t - T.det.tStill, u: q[0], v: q[1], x: p[0], y: p[1], frame: T.idx, manual: true });
     T.obs.sort((a, b) => a.frame - b.frame);
     refit();
   }
@@ -220,14 +222,17 @@ function draw() {
   if (T.ball) { g.strokeStyle = '#62e07a'; g.beginPath(); g.arc(T.ball[0], T.ball[1], 9 * k, 0, 7); g.stroke(); }
   if (T.target) { g.strokeStyle = '#ffc24d'; g.beginPath(); g.moveTo(T.target[0] - 10 * k, T.target[1]); g.lineTo(T.target[0] + 10 * k, T.target[1]); g.moveTo(T.target[0], T.target[1] - 10 * k); g.lineTo(T.target[0], T.target[1] + 10 * k); g.stroke(); if (T.ball) { g.setLineDash([4 * k, 8 * k]); g.beginPath(); g.moveTo(T.ball[0], T.ball[1]); g.lineTo(T.target[0], T.target[1]); g.stroke(); g.setLineDash([]); } }
   if (T.step === 'review') {
-    if (T.res && T.cam) { const path = projectFlight(T.cam, T.res.L, T.z0); g.strokeStyle = '#ff5a4d'; g.lineWidth = 3 * k; g.beginPath(); path.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
+    // tracked points and the fitted path live in the first frame's pixels: draw them where they fall in
+    // the frame on screen (they differ when the camera moved)
+    const scr = (u, v) => (T.det?.fromRef ? T.det.fromRef(T.idx, u, v) : [u, v]);
+    if (T.res && T.cam) { const path = projectFlight(T.cam, T.res.L, T.z0).map((p) => scr(p[0], p[1])); g.strokeStyle = '#ff5a4d'; g.lineWidth = 3 * k; g.beginPath(); path.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
     if (T.showC && T.det?.cands) { // what the detector saw in this frame: grey boxes = moving things it considered
       const k0 = T.det.candFrames ? T.det.candFrames.indexOf(T.idx) : T.idx - T.det.impact;
       g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 1 * k;
       for (const b of T.det.cands[k0] || []) g.strokeRect(b.x - b.w / 2 - 2, b.y - b.h / 2 - 2, b.w + 4, b.h + 4);
       g.lineWidth = 2 * k;
     }
-    for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
+    for (const o of T.obs) { const q = scr(o.u, o.v); g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(q[0], q[1], (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
   big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.msg || '';

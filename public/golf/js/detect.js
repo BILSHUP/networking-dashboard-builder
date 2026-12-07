@@ -214,7 +214,7 @@ function flatTile(A, box) {
  * o.hint: a field to search around (the previous pair's: camera motion changes slowly).
  */
 export function estimateField(fa, fb, W, H, o = {}) {
-  const GX = o.gx ?? 8, GY = o.gy ?? 6, maxShift = o.maxShift ?? 24, hint = o.hint || null;
+  const GX = Math.max(2, o.gx ?? 8), GY = Math.max(2, o.gy ?? 6), maxShift = o.maxShift ?? 24, hint = o.hint || null;
   const A = small(fa, W, H), B = small(fb, W, H), gain = A.m / Math.max(1, B.m), f = A.f, R = Math.ceil(maxShift / f);
   const tw = W / GX, th = H / GY, nT = GX * GY, a = fa.g, b = fb.g;
   const mu = new Float64Array(nT), mv = new Float64Array(nT), sdU = new Float64Array(nT).fill(9), sdV = new Float64Array(nT).fill(9), px = [], py = [];
@@ -344,8 +344,9 @@ const medAbs = (A) => { const m = Array.from(A.u, (u, t) => Math.hypot(u, A.v[t]
 
 /** Does a field show real camera motion (not just measurement noise)? */
 function fieldMoves(F) {
-  let mx = 0; for (let t = 0; t < F.u.length; t++) mx = Math.max(mx, Math.hypot(F.u[t], F.v[t]));
-  return medAbs(F) >= 0.3 || mx >= 0.8;
+  // the typical tile moved, or several tiles agree on a roll/zoom (one stray tile is not enough)
+  let big = 0; for (let t = 0; t < F.u.length; t++) if (Math.hypot(F.u[t], F.v[t]) >= 0.8) big++;
+  return medAbs(F) >= 0.3 || big >= 2;
 }
 
 /**
@@ -355,9 +356,10 @@ function fieldMoves(F) {
  * picture has shifted too far for good overlap. F[i]: frame i relative to frame i-1 (used to line up
  * neighbours for the candidate search, where the freshest, most similar picture gives the best match).
  * toRef/fromRef convert a point between frame i's pixels and frame 0's (the shake-free coordinates).
+ * F and D are filled lazily: call ensure(i) before reading them directly.
  */
 export function trackCamera(frames, W, H, o = {}) {
-  const n = frames.length, F = [null], D = [null], keys = [0], inv = [];
+  const n = frames.length, F = [null], D = [null], keys = [0], inv = [], invKey = [];
   const moving = o.moving !== false, minN = o.minTiles ?? 8;
   let key = 0, done = 0;
   const step = (i) => {
@@ -369,7 +371,7 @@ export function trackCamera(frames, W, H, o = {}) {
     const chain = composeField(Fi, D[i - 1]);
     let Di = chain, G = null;
     if (key !== i - 1) {
-      const hint = key ? composeField(chain, inverseOf(D[key])) : chain;
+      const hint = key ? composeField(chain, invKey[key] || (invKey[key] = inverseOf(D[key]))) : chain;
       G = estimateField(frames[i], frames[key], W, H, { hint, gx: o.gx, gy: o.gy, goodHint: true });
       if (G.n >= minN) Di = key ? composeField(G, D[key]) : G;
     }
@@ -559,6 +561,10 @@ function patchDiffAt(a, b, W, H, ax, ay, bx, by, r) {
   return n ? s / n : 0;
 }
 
+/** Reusable scratch buffers (one per slot), so the per-frame candidate search does not churn memory. */
+const SCR = [];
+function scratch(i, n) { if (!SCR[i] || SCR[i].length < n) SCR[i] = new Float32Array(n); return SCR[i]; }
+
 /**
  * A field read along one image row at a time: the tile-column values are interpolated once per row, after
  * which each pixel is one linear blend (no per-pixel arrays: a phone has little memory to spare).
@@ -597,27 +603,45 @@ export function candidates(frames, i, W, H, o = {}) {
   const shP = !!fP || Math.abs(sp.dx) > 0.2 || Math.abs(sp.dy) > 0.2, shN = !!fN || Math.abs(sn.dx) > 0.2 || Math.abs(sn.dy) > 0.2;
   const rP = fP && rowField(fP, W), rN = fN && rowField(fN, W);
   const sig = Math.max(diffSigma(g, p, W, H, sp), diffSigma(g, nx, W, H, sn));
-  // The floor matters on clean, compressed footage: a ball streak against a flat sky can be only 5-6 grey
-  // levels darker (4K downscaled, 24 fps), and video compression leaves such a sky with almost no noise.
-  const T = o.threshold ?? Math.max(4.5, 3.8 * sig), TL = Math.max(2.7, T * 0.5);
+  // Contrast threshold from the frame's own noise. Its floor is lower (4.5 instead of 7) only where the
+  // neighbourhood is genuinely clean: a ball streak against a flat, compressed sky can be just 5-6 grey
+  // levels darker (4K downscaled, 24 fps), while grass with compression noise must keep the higher floor.
+  const T = o.threshold ?? Math.max(7, 3.8 * sig), TL = Math.max(4, T * 0.5);
+  const Tc = o.threshold ?? Math.max(4.5, 3.8 * sig), TLc = o.threshold != null ? TL : Math.max(2.7, Tc * 0.5);
   // edges leave residue after sub-pixel alignment / compression: demand more contrast on strong edges
   const edgeK = (shP || shN) ? 0.45 : 0.15;
   const mask = new Float32Array(W * H), seed = new Uint8Array(W * H);
+  const da = scratch(0, W * H), db = scratch(1, W * H);
+  const BS = 32, BW = Math.ceil(W / BS), BH = Math.ceil(H / BS), bsum = new Float32Array(BW * BH), bn = new Uint16Array(BW * BH);
+  // pass 1: differences to the aligned neighbours, and how noisy each 32 px block is
   for (let y = 1; y < H - 1; y++) {
     if (rP) rP.row(y);
     if (rN) rN.row(y);
+    const brow = ((y / BS) | 0) * BW;
     for (let x = 1; x < W - 1; x++) {
-    const k = y * W + x;
-    const pv = rP ? bil(p, W, H, x + rP.u[x], y + rP.v[x]) : shP ? bil(p, W, H, x + sp.dx, y + sp.dy) : p[k];
-    const nv = rN ? bil(nx, W, H, x + rN.u[x], y + rN.v[x]) : shN ? bil(nx, W, H, x + sn.dx, y + sn.dy) : nx[k];
-    const a = g[k] - sp.gain * pv, b = g[k] - sn.gain * nv;
+      const k = y * W + x;
+      const pv = rP ? bil(p, W, H, x + rP.u[x], y + rP.v[x]) : shP ? bil(p, W, H, x + sp.dx, y + sp.dy) : p[k];
+      const nv = rN ? bil(nx, W, H, x + rN.u[x], y + rN.v[x]) : shN ? bil(nx, W, H, x + sn.dx, y + sn.dy) : nx[k];
+      const a = g[k] - sp.gain * pv, b = g[k] - sn.gain * nv;
+      da[k] = a; db[k] = b;
+      if (((x | y) & 1) === 0) { const q = brow + ((x / BS) | 0), e = Math.abs(a); bsum[q] += e < 20 ? e : 20; bn[q]++; }
+    }
+  }
+  // a block is clean when its typical difference is well under one grey level
+  const clean = new Uint8Array(BW * BH);
+  for (let q = 0; q < clean.length; q++) clean[q] = bn[q] && bsum[q] / bn[q] < 0.6 ? 1 : 0;
+  for (let y = 1; y < H - 1; y++) {
+    const brow = ((y / BS) | 0) * BW;
+    for (let x = 1; x < W - 1; x++) {
+    const k = y * W + x, a = da[k], b = db[k];
+    const c = clean[brow + ((x / BS) | 0)], tl = c ? TLc : TL, t = c ? Tc : T;
     let m = 0;
-    if (a > TL && b > TL) m = Math.min(a, b); else if (a < -TL && b < -TL) m = Math.min(-a, -b); else continue;
+    if (a > tl && b > tl) m = Math.min(a, b); else if (a < -tl && b < -tl) m = Math.min(-a, -b); else continue;
     const ge = Math.max(Math.abs(p[k + 1] - p[k - 1]) + Math.abs(p[k + W] - p[k - W]), Math.abs(nx[k + 1] - nx[k - 1]) + Math.abs(nx[k + W] - nx[k - W])) * 0.5;
     m -= edgeK * ge;
-    if (m <= TL) continue;
+    if (m <= tl) continue;
     mask[k] = m;
-    if (m > T) seed[k] = 1;
+    if (m > t) seed[k] = 1;
     }
   }
   // hysteresis connected components: a blob needs at least one strong pixel, grows through weak ones
@@ -832,5 +856,12 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   const pts = best ? best.pts : [], cands = candsAll.slice(j), times = timesAll.slice(j);
   // u,v: shake-free (first frame) pixels, for the launch fit; x,y: where the ball is in that frame's own picture
   const obs = pts.map((p) => { const q = cam.fromRef(i0 + p.k, p.x, p.y); return { t: times[p.k] - tStill, u: p.x, v: p.y, x: q[0], y: q[1], frame: keep[i0 + p.k] }; });
-  return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length } };
+  // convert between a frame's own pixels and the shake-free ones, by index into the frames passed in
+  // (a dropped duplicate uses the kept frame it repeats)
+  const kept = (f) => { let lo = 0, hi = keep.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (keep[m] <= f) lo = m; else hi = m - 1; } return lo; };
+  return {
+    impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]),
+    quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length },
+    toRef: (f, x, y) => cam.toRef(kept(f), x, y), fromRef: (f, u, v) => cam.fromRef(kept(f), u, v),
+  };
 }
