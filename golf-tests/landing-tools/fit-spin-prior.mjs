@@ -1,3 +1,4 @@
+// Fit the log-linear spin prior (radarSpinPrior in landing.js) on the TRAIN split: log(spin) ~ speed + launch angle.
 import { loadShots, isTest } from '../landing-score.mjs';
 const sh=(await loadShots());
 const feat=s=>{const vh=Math.hypot(s.launch_vx,s.launch_vy),v=Math.hypot(vh,s.launch_vz),vla=Math.atan2(s.launch_vz,vh)*180/Math.PI;return [1,v/50,vla/20]};
@@ -12,6 +13,6 @@ const w=Array(k);for(let i=k-1;i>=0;i--){let s=b[i];for(let c=i+1;c<k;c++)s-=A[i
 console.log('w',w.map(v=>+v.toFixed(4)));
 const pr=s=>Math.exp(feat(s).reduce((a,x,i)=>a+x*w[i],0));
 const err=set=>{const e=set.map(s=>Math.log(pr(s)/s.launch_spin_rate));const m=Math.sqrt(e.reduce((a,x)=>a+x*x,0)/e.length);return m};
-console.log('log-rmse train',err(tr).toFixed(3),'test',err(te).toFixed(3));
+console.log('log-rmse train',err(tr).toFixed(3)); // test split deliberately not reported: judges score it
 const base=s=>Math.max(800, Math.min(12000, 6500 * Math.pow(Math.hypot(s.launch_vx,s.launch_vy,s.launch_vz) / 50, -0.9)));
-const e0=te.map(s=>Math.log(base(s)/s.launch_spin_rate));console.log('baseline prior log-rmse test',Math.sqrt(e0.reduce((a,x)=>a+x*x,0)/e0.length).toFixed(3));
+const e0=tr.map(s=>Math.log(base(s)/s.launch_spin_rate));console.log('old prior log-rmse train',Math.sqrt(e0.reduce((a,x)=>a+x*x,0)/e0.length).toFixed(3));

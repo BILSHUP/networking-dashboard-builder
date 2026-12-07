@@ -14,6 +14,7 @@
 //   node golf-tests/landing-score.mjs --split all --json out.json --module ./path/to/alt-landing.js
 //   --oracle-spin  give the predictor the radar spin (diagnostic: separates spin from aero error)
 //   --points N     use only the launch point + first N checkpoints (1..4, default 4)
+//   --noise M      add seeded Gaussian noise (M metres, each axis) to the checkpoints, like a noisy camera track
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -89,13 +90,23 @@ export function summarize(rows) {
 // Stellenbosch range, Feb 2026 (summer, ~110 m altitude): air density assumed, not measured.
 export const RHO = 1.17;
 
-export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv, extra = {} } = {}) {
+/** Seeded Gaussian noise (mulberry32 + Box-Muller) so noisy runs are repeatable. */
+function gauss(seed) {
+  let a = seed >>> 0;
+  const u = () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return () => Math.sqrt(-2 * Math.log(u() + 1e-12)) * Math.cos(2 * Math.PI * u());
+}
+
+export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv, extra = {}, noise = 0 } = {}) {
+  const rnd = gauss(12345);
   const mod = await import(module ? pathToFileURL(resolve(module)).href : '../public/golf/js/landing.js');
   const shots = (await loadShots(csv)).filter((s) => split === 'all' || (split === 'test') === isTest(s.track_id));
   const rows = [];
   for (const s of shots) {
     const f = toFrame(s, points);
-    const o = { ground: f.landing.z, rho: RHO, ...extra };
+    if (noise) for (const p of f.track.slice(1)) { p.x += noise * rnd(); p.y += noise * rnd(); p.z += noise * rnd(); }
+    // the predictor is told roughly how noisy the track is, as the app would be (radar ~0.3 m)
+    const o = { ground: f.landing.z, rho: RHO, sigma: Math.max(0.3, noise), ...extra };
     if (oracleSpin) o.spinPrior = () => f.spin;
     const p = mod.predictLanding(f.track, o);
     rows.push({ id: s.track_id, ...landingError(p.x, p.y, f.landing), pred: { x: p.x, y: p.y, hang: p.hang }, rms: p.rms, spin: f.spin, hang: f.landing.t });
@@ -105,9 +116,9 @@ export async function score({ split = 'test', module, oracleSpin = false, points
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const t0 = Date.now();
-  const r = await score({ split: opt('--split', 'test'), module: opt('--module'), oracleSpin: flag('--oracle-spin'), points: Number(opt('--points', 4)), csv: opt('--csv') });
+  const r = await score({ split: opt('--split', 'test'), module: opt('--module'), oracleSpin: flag('--oracle-spin'), points: Number(opt('--points', 4)), csv: opt('--csv'), noise: Number(opt('--noise', 0)) });
   const s = r.summary, f = (x) => x.toFixed(1).padStart(6);
-  console.log(`Landing prediction vs radar — split=${r.split}, ${s.n} shots${flag('--oracle-spin') ? ', ORACLE spin' : ''} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+  console.log(`Landing prediction vs radar — split=${r.split}, ${s.n} shots, ${opt('--points', 4)} checkpoints${opt('--noise') ? `, noise ${opt('--noise')} m` : ''}${flag('--oracle-spin') ? ', ORACLE spin' : ''} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   console.log(`  carry error (m): bias ${f(s.carry.bias)}  MAE ${f(s.carry.mae)}  RMSE ${f(s.carry.rmse)}  P90 ${f(s.carry.p90)}  within 5%: ${(s.carry.within5pct * 100).toFixed(0)}%`);
   console.log(`  side error  (m): bias ${f(s.side.bias)}  MAE ${f(s.side.mae)}  RMSE ${f(s.side.rmse)}  P90 ${f(s.side.p90)}`);
   console.log(`  miss distance (m): MAE ${f(s.miss.mae)}  P90 ${f(s.miss.p90)}`);

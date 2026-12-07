@@ -2,7 +2,7 @@
 // Given the first part of a flight (what a camera or radar sees, typically the first 1-2 s / ~60 m),
 // fit launch conditions with the physics model and fly the ball on to the ground.
 // World frame matches physics.js: origin at the ball, x toward the target, y left, z up (metres, seconds).
-import { simulate, AERO } from './physics.js';
+import { simulate } from './physics.js';
 import { nelderMead } from './fit.js';
 
 /** Interpolate a simulated trajectory at time t (seconds). */
@@ -23,13 +23,19 @@ function guess(track) {
 /**
  * Predict the landing of a ball from an early track.
  * track  [{t,x,y,z}] in the world frame, t = 0 at impact, first point at (or near) the ball.
- * o      { ground: z of the landing surface (default 0), aero, spinPrior(launch) -> rpm, sigma (m) }
+ * o      { ground: z of the landing surface (default 0), rho (air density, pass the real one), aero,
+ *          spinPrior(launch) -> rpm, sigma: expected track noise in metres (default 0.3, radar-like),
+ *          fitSpin, spinSd (log-spin prior sd), axisSd (spin-axis prior sd, deg) }
  * Returns { carry, lateral (+ right), x, y, hang, launch, rms }.
  */
-// Aero coefficients re-fitted to 343 real radar-tracked range shots (Inrange train split, radar launch
-// velocity + radar spin, air density assumed 1.17 kg/m3). Relative to the tour-tuned AERO: more drag,
-// more lift at low spin ratio.
-export const RADAR_AERO = { cd0: 0.2614, cd1: 0.2537, cdv: -0.0762, cl1: 1.6544, cl2: -1.1519, clMax: 0.28, spinDecay: 60 };
+// Aero coefficients fitted to real radar-tracked range shots (Inrange data, train split only, air density
+// assumed 1.17 kg/m3). Two steps: golf-tests/landing-tools/calibrate-aero.mjs fits drag/lift to the full
+// radar flights, then calibrate-e2e.mjs tunes them so this predictor, fed only the first 2-4 checkpoints,
+// lands where the radar says. Held physical: drag never falls as the ball slows (cdv = 0) and spin decays
+// with a 30 s time constant. Relative to the tour-tuned AERO: more drag, more lift at low spin ratio.
+// The density assumption is folded into these numbers, so callers should still pass the real air density
+// (rho) and expect a few % error at very different altitudes or with a different ball.
+export const RADAR_AERO = { cd0: 0.2285, cd1: 0.1638, cdv: 0, cl1: 1.655, cl2: -1.0067, clMax: 0.2529, spinDecay: 30 };
 
 /** Spin prior (rpm) from launch speed and angle: log-linear fit to the same radar shots (log-RMSE 0.32). */
 export function radarSpinPrior(L) {
@@ -38,11 +44,14 @@ export function radarSpinPrior(L) {
 
 export function predictLanding(track, o = {}) {
   const aero = o.aero ?? RADAR_AERO, sigma = o.sigma ?? 0.3, ground = o.ground ?? 0, dt = 0.005, rho = o.rho ?? 1.225;
-  const fitSpin = o.fitSpin ?? true, spinSd = o.spinSd ?? 0.2, axisSd = o.axisSd ?? 60;
+  const fitSpin = o.fitSpin ?? true, spinSd = o.spinSd ?? 0.2;
+  // Spin-axis (curve) prior tightens as the track gets noisier: noise in a short track looks like curve and
+  // throws the side estimate far more than it helps (tuned on the train split at 0, 0.5 and 1 m noise).
+  const axisSd = o.axisSd ?? Math.max(3, 60 * Math.min(1, (0.3 / sigma) ** 3));
   const z0 = track[0].z - ground;
   const tmax = track[track.length - 1].t + 0.02;
   const g = guess(track);
-  // v0 baseline (what fitLaunch does today): spin is not fitted, it follows a prior tied to ball speed.
+  // Spin is fitted as a log-offset from a prior tied to launch speed and angle (it is only weakly visible early on).
   const spinPrior = o.spinPrior ?? radarSpinPrior;
   // x[4] = log-spin offset from the prior (fitted only when fitSpin; the early curvature carries some lift information)
   const unpack = (x) => {
