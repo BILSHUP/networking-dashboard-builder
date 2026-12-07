@@ -1,25 +1,29 @@
 // Track tab: live camera (trigger on impact) or imported clip -> ball track -> launch conditions -> flight.
 import { S, $, $$, esc, toast, sheet, on, emit, changed, persist, round, curHole, curPos, addShot, setActualManual, clubById, activeClubs, priorFor, envFor, fd, fdn, fspeed, fheight, fside, du, fromU, bearing } from './core.js';
 import { LiveCapture, framesFromVideo } from './capture.js';
-import { detectShot, ballPatchScore } from './detect.js';
+import { ballPatchScore } from './detect.js';
 import { detectShotAsync } from './detect-worker.js';
 import { makeCamera, fitLaunch, focalPx, projectFlight } from './fit.js';
 import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { chipset, wireChips } from './ui-play.js';
+import { timedPath, playReplay, drawFinal, recordCanvas, canvasBlob, prepareShare, shareNow, downloadBlob } from './replay.js';
+import { renderSessionCard } from './ui-session.js';
+import { cue as playCue } from './cues.js';
 
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null };
 const AXIS_FOR = { slice: 14, fade: 5, straight: 0, draw: -5, hook: -14, push: 0, pull: 0 };
 const view = () => $('#view-track');
-const set = (step, msg) => { T.step = step; if (msg != null) T.msg = msg; draw(); controls(); };
+const set = (step, msg) => { const prev = T.step; T.step = step; if (msg != null) T.msg = msg; draw(); controls(); extras(prev); };
 
 function build() {
   if (T.built) return; T.built = true;
   view().innerHTML = `
     <div class="chips" id="tclubs"></div>
     <div class="row" style="margin:8px 0"><div class="chips" id="tview"></div><span class="grow"></span><button class="chip ghost" id="guide">How to set up</button></div>
-    <div class="stage" id="stage" style="aspect-ratio:16/9"><video playsinline muted></video><canvas id="ov"></canvas><div class="hud" hidden></div><div class="big"></div></div>
-    <div id="tctl" style="margin-top:10px"></div><div id="tres" style="margin-top:10px"></div>
+    <div class="stage" id="stage" style="aspect-ratio:16/9"><video playsinline muted></video><canvas id="ov" role="img" aria-label="Camera view: tap the ball, then your target. Shows the traced ball flight after a shot."></canvas><div id="tstatus" class="statusbar" role="status" aria-live="assertive" hidden></div><div class="hud" hidden></div><div class="big" aria-live="polite"></div></div>
+    <div id="tx" class="row wrap replaybar" hidden></div>
+    <div id="tctl" style="margin-top:10px"></div><div id="tres" style="margin-top:10px"></div><div id="tsess" style="margin-top:10px"></div>
     <input type="file" id="tfile" accept="video/*" hidden>`;
   const v = view();
   $('#ov', v).addEventListener('pointerdown', tap);
@@ -33,8 +37,8 @@ function build() {
 function header() {
   const v = view();
   if (!clubById(S.lastClubId)?.enabled) S.lastClubId = activeClubs()[0]?.id;
-  $('#tclubs', v).innerHTML = activeClubs().map((c) => `<button class="chip ${c.id === S.lastClubId ? 'on' : ''}" data-v="${c.id}">${esc(c.name)}</button>`).join('');
-  $('#tview', v).innerHTML = [['dtl', 'Down-the-line'], ['faceon', 'Face-on']].map(([k, n]) => `<button class="chip ${S.settings.view === k ? 'on' : ''}" data-v="${k}">${n}</button>`).join('');
+  $('#tclubs', v).innerHTML = activeClubs().map((c) => `<button class="chip ${c.id === S.lastClubId ? 'on' : ''}" aria-pressed="${c.id === S.lastClubId}" data-v="${c.id}">${esc(c.name)}</button>`).join('');
+  $('#tview', v).innerHTML = [['dtl', 'Down-the-line'], ['faceon', 'Face-on']].map(([k, n]) => `<button class="chip ${S.settings.view === k ? 'on' : ''}" aria-pressed="${S.settings.view === k}" data-v="${k}">${n}</button>`).join('');
   $('#tclubs .on', v)?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
@@ -59,7 +63,7 @@ async function startCam() {
     T.src = 'live'; T.frames = null; T.ball = T.target = null; T.obs = []; T.res = null; $('#tres', view()).innerHTML = '';
     stageSize(info.W, info.H);
     video.hidden = false;
-    T.cap.onShot = (frames) => { T.frames = frames; set('busy', 'Analysing…'); setTimeout(analyze, 30); };
+    T.cap.onShot = (frames) => { T.frames = frames; startAnalyze(); };
     T.cap.onStatus = () => set('rec', 'Recording…');
     try { T.lock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
     clearInterval(T.hudT); T.hudT = setInterval(hud, 700);
@@ -90,11 +94,23 @@ async function openFile(file) {
 }
 async function extract() {
   const video = $('#stage video', view()), s = S.settings, cur = video.currentTime;
+  const tStart = Math.max(0, cur - 0.4 * s.slowmo);
+  T.abort = false; T.extracting = true;
   set('busy', 'Reading frames… 0%');
-  const out = await framesFromVideo(video, { tStart: Math.max(0, cur - 0.4 * s.slowmo), tEnd: Math.min(video.duration, cur + 1.6 * s.slowmo), fps: s.fileFps, slowmo: s.slowmo, procLong: s.procLong, onProgress: (p) => { $('.big', view()).textContent = `Reading frames… ${Math.round(p * 100)}%`; } });
+  const ac = (T.ac = new AbortController());
+  let out;
+  try {
+    out = await framesFromVideo(video, { tStart, tEnd: Math.min(video.duration, cur + 1.6 * s.slowmo), fps: s.fileFps, slowmo: s.slowmo, procLong: s.procLong, signal: ac.signal, onProgress: (p) => { $('.big', view()).textContent = `Reading frames… ${Math.round(p * 100)}%`; } });
+  } catch (e) {
+    T.extracting = false; T.abort = false;
+    console.error(e); toast('Could not read frames from this clip: ' + (e?.message || e)); cueFor('error');
+    video.currentTime = cur; return set('scrub', '');
+  }
+  T.extracting = false;
+  if (T.abort || out.stopped === 'abort') { T.abort = false; video.currentTime = cur; return set('scrub', ''); }
   if (out.frames.length < 6) { toast(out.stopped ? 'The video could not be read — try another clip.' : 'Not enough video after that point — scrub to just before impact.'); return set('scrub', ''); }
   if (out.dropped || out.stopped) toast(`${out.dropped} frame${out.dropped === 1 ? '' : 's'} could not be read${out.stopped ? ' — stopped early' : ''}`);
-  T.frames = out.frames; stageSize(out.W, out.H); video.controls = false; video.hidden = true; T.idx = 0;
+  T.frames = out.frames; T.vmap = { tStart, slowmo: s.slowmo }; stageSize(out.W, out.H); video.controls = false; video.hidden = true; T.idx = 0;
   set('mark');
 }
 
@@ -167,7 +183,8 @@ function results() {
   const dir = (x, u = '°') => (Math.abs(x) < 0.05 ? '0' + u : Math.abs(x).toFixed(1) + u + (x > 0 ? ' R' : ' L'));
   const conf = f.n >= 6 && f.rms < 3 ? 'Good track' : f.n >= 3 ? 'Fair track' : 'Weak track';
   el.innerHTML = `<div class="card">
-    <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(sim.total)}</h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
+    <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(sim.carry)} <span class="hsub">carry</span></h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
+    <p class="mut small" style="margin:2px 0 0">${fd(sim.total)} total with roll · ${fside(sim.totalLateral)} where it finished</p>
     <canvas class="plot" id="plot" height="150" style="margin:10px 0"></canvas>
     <div class="grid3">
       ${M(fd(sim.carry), 'carry')}${M(fd(sim.total), 'total')}${M(fside(sim.totalLateral), 'offline')}
@@ -189,8 +206,11 @@ function results() {
     const shot = addShot({ clubId: club.id, source: 'camera', launch: T.res.L, measured: m, fit: { rms: f.rms, n: f.n, view: S.settings.view }, ...T.tags });
     const ad = parseFloat($('#ad', el)?.value);
     if (isFinite(ad)) { setActualManual(shot, fromU(ad), fromU(parseFloat($('#al', el).value) || 0)); changed(); }
-    toast('Shot saved'); again();
-    if (round()) emit('goto', 'play');
+    toast(`Saved · ${club.name} ${fd(sim.carry)} carry`); again();
+    if (S.settings.autoRearm && T.src === 'live' && T.cap && T.ball && (S.settings.view === 'faceon' || T.target) && !round()) arm();
+    if (round()) return emit('goto', 'play');
+    // show the session row this shot just changed; keep the live camera in view while it is running
+    renderSessionCard($('#tsess', view()), { flash: club.id, scroll: !T.cap });
   };
 }
 function again() { T.frames = null; T.obs = []; T.res = null; T.det = null; $('#tres', view()).innerHTML = ''; if (T.src === 'live' && T.cap) set('mark'); else if (T.src === 'file') { const v = $('#stage video', view()); v.hidden = false; v.controls = true; T.ball = T.target = null; set('scrub', ''); } else { T.src = null; set('idle', ''); } }
@@ -236,7 +256,8 @@ function draw() {
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
-  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.msg || '';
+  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.step === 'idle' ? T.msg || 'Camera off — start it or import a clip below' : T.msg || '';
+  $('#stage', v).classList.toggle('idle', T.step === 'idle');
 }
 
 function controls() {
@@ -244,27 +265,28 @@ function controls() {
   const B = (id, label, cls = '', dis = false) => `<button class="btn ${cls}" id="${id}" ${dis ? 'disabled' : ''}>${label}</button>`;
   let h = '';
   if (T.step === 'idle') h = `<div class="row">${B('cam', '🎥 Start camera', 'pri grow')}${B('imp', 'Import video', 'grow')}</div>
-    <div class="card" style="margin-top:10px"><h3>How it works</h3><ol class="steps"><li>Set the phone down so it can see the ball and its flight.</li><li>Tap the ball (and your target) on screen, then arm it.</li><li>Swing. The app catches impact, traces the ball and estimates where it finished.</li><li>Tell it where the ball really ended up — every confirmation makes the next estimate better.</li></ol></div>`;
+    <details class="card howto" style="margin-top:10px"${S.shots.length ? '' : ' open'}><summary><h3>How it works</h3></summary><ol class="steps"><li>Set the phone down so it can see the ball and its flight.</li><li>Tap the ball (and your target) on screen, then arm it.</li><li>Swing. The app catches impact, traces the ball and estimates where it finished.</li><li>Tell it where the ball really ended up — every confirmation makes the next estimate better.</li></ol></details>`;
   else if (T.step === 'mark') h = `<div class="row">${T.src === 'live' ? B('arm', 'Arm', 'pri grow', !ready) : B('an', 'Analyse shot', 'pri grow', !ready)}${B('re', 'Re-mark', '', !T.ball)}${T.src === 'live' ? B('stop', 'Stop') : B('imp', 'Other clip')}</div>`;
   else if (T.step === 'armed' || T.step === 'rec') h = `<div class="row">${B('dis', 'Disarm', 'grow')}${B('stop', 'Stop camera')}</div>`;
   else if (T.step === 'scrub') h = `<p class="mut small">Pause the clip <b>just before impact</b>, check the two settings, then continue.</p><div class="grid2">
       <label class="f"><span>Frames per second in the file</span><select id="ffps">${[24, 30, 60, 120, 240].map((x) => `<option ${x === s.fileFps ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Slow-motion</span><select id="fslow">${[[1, 'Normal speed'], [2, '2× slow'], [4, '4× slow'], [8, '8× slow']].map(([x, n]) => `<option value="${x}" ${x === s.slowmo ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <div class="row">${B('use', 'Impact is about here →', 'pri grow')}${B('cam', 'Live camera')}</div>`;
-  else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="width:64px;text-align:right"></span></div>
-      <div class="row" style="margin-top:6px"><span class="mut small grow">Wrong track? Tap the ball in a frame to correct it.</span>${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
+  else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" aria-label="Video frame" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="min-width:76px;text-align:right;white-space:nowrap"></span></div>
+      <p class="mut small" style="margin:6px 0 8px">Wrong track? Slide to a frame after impact and tap the ball to correct it.</p>
+      <div class="row tools">${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
   el.innerHTML = h;
   const on1 = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };
   on1('cam', startCam); on1('imp', () => $('#tfile', view()).click()); on1('arm', arm); on1('stop', stopCam);
   on1('re', () => { T.ball = T.target = null; set('mark'); }); on1('dis', () => { T.cap.disarm(); set('mark', ''); });
-  on1('an', () => { set('busy', 'Analysing…'); setTimeout(analyze, 30); }); on1('use', extract);
+  on1('an', startAnalyze); on1('use', extract);
   on1('cands', () => { T.showC = !T.showC; controls(); draw(); });
   on1('clr', () => { T.obs = []; T.res = null; T.fit = null; $('#tres', view()).innerHTML = ''; draw(); }); on1('new', again);
   const ff = $('#ffps', el); if (ff) { ff.onchange = () => { s.fileFps = +ff.value; persist(); }; $('#fslow', el).onchange = (e) => { s.slowmo = +e.target.value; persist(); }; }
   const fr = $('#fr', el); if (fr) { const lab = () => ($('#frn', el).textContent = `frame ${T.idx + 1}${T.det && T.idx === T.det.impact ? ' ⚡' : ''}`); fr.oninput = () => { T.idx = +fr.value; lab(); draw(); }; lab(); }
 }
 
-export function renderTrack() { build(); header(); draw(); controls(); }
-on('change', () => { if (T.built && !view().hidden) header(); });
+export function renderTrack() { build(); header(); draw(); controls(); extras(); renderSessionCard($('#tsess', view())); }
+on('change', () => { if (T.built && !view().hidden) { header(); renderSessionCard($('#tsess', view())); } });
 // test hook: lets automated tests push synthetic frames through the real UI pipeline
 window.__caddie = { T, inject(frames, W, H, ball, target) { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; return analyze(); } };

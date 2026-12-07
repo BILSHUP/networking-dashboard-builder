@@ -1,8 +1,9 @@
 // Bag (club distances + consistency), Coach (tips, caddie, learning status) and Setup screens.
-import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, live, clubById, round, curHole, curPos, envFor, fd, fdn, du, toU, fromU, fside, dist, bearing, startGps, stopGps } from './core.js';
+import { S, $, $$, esc, toast, sheet, pressable, changed, persist, saveNow, defaults, uid, live, applyTheme, clubById, round, curHole, curPos, envFor, fd, fdn, du, toU, fromU, fside, dist, bearing, startGps, stopGps } from './core.js';
 import { clubStats, expected, recommend, corrections, accuracy, strength } from './learn.js';
 import { insights } from './tips.js';
 import { shotSheet } from './ui-play.js';
+import { niceTicks } from './session.js';
 
 // ---- Bag --------------------------------------------------------------------
 export function renderBag() {
@@ -11,27 +12,50 @@ export function renderBag() {
   const max = Math.max(100, ...rows.map((r) => Math.max(r.st.max, r.ex.still))) * 1.05;
   const pct = (m) => (100 * m) / max;
   v.innerHTML = `<div class="card"><div class="row between"><h2 style="margin:0">Your bag</h2><button class="btn sm" id="addc">＋ Club</button></div>
-    <p class="mut small" style="margin-top:4px">Bar = your usual range (middle 60% of shots). Green line = average. Grey = model estimate until you have 3+ shots.</p>
+    <p class="mut small" style="margin-top:4px">Distances here are <b>total</b> (carry + roll), where the ball finished. Bar = your usual range (middle 60% of shots). Green line = average. Grey = model estimate until you have 3+ shots. Tap a club for details.</p>
     <div class="list">${rows.map(({ c, st, ex }) => `<div class="clubrow" data-c="${c.id}" style="${c.enabled ? '' : 'opacity:.45'}">
       <div class="nm">${esc(c.name)}<div class="mut small">${c.loft}° · ${st.n} shot${st.n === 1 ? '' : 's'}</div></div>
       <div class="bar">${st.n >= 3 ? `<i style="left:${pct(st.p20)}%;width:${Math.max(1, pct(st.p80) - pct(st.p20))}%"></i>` : ''}<b class="${st.n >= 3 ? '' : 'est'}" style="left:${pct(ex.still)}%"></b></div>
-      <div class="val">${fdn(ex.still)}<span class="mut small"> ${du()}</span></div>
+      <div class="val">${fdn(ex.still)}<span class="mut small"> ${du()}</span><div class="mut small" style="font-weight:400">total</div></div>
       <div class="cons ${st.consistency == null ? 'mut' : st.consistency >= 70 ? 'under' : st.consistency < 45 ? 'over' : ''}" title="Consistency score">${st.consistency ?? '–'}</div></div>`).join('')}</div>
     <p class="mut small" style="margin:8px 0 0">Right-hand number is a 0–100 consistency score (distance and direction spread).</p></div>`;
-  $$('[data-c]', v).forEach((el) => (el.onclick = () => clubSheet(clubById(el.dataset.c))));
+  $$('[data-c]', v).forEach((el) => { const c = clubById(el.dataset.c); pressable(el, () => clubSheet(c), `${c.name}: about ${fd(expected(S, c).still)} total. Open club details`); });
   $('#addc', v).onclick = () => { const c = { id: 'c' + uid(), name: 'New club', type: 'iron', loft: 30, enabled: true }; S.clubs.push(c); changed(); clubSheet(c); };
 }
 
-function scatter(c, st) {
-  const w = (c.width = c.clientWidth * 2), h = (c.height = 360), g = c.getContext('2d');
+/**
+ * Dispersion plot: where each shot finished, left/right (x) against total distance (y), with labelled
+ * axes in the player's units. Canvas height comes from its CSS height (drawn at 2× for sharpness).
+ */
+export function scatter(c, st) {
+  const w = (c.width = c.clientWidth * 2), h = (c.height = Math.max(200, c.clientHeight * 2)), g = c.getContext('2d');
   const pts = st.points; if (!pts.length) return;
-  const maxD = Math.max(...pts.map((p) => p.total), 40) * 1.1, minD = Math.max(0, Math.min(...pts.map((p) => p.total)) * 0.8);
-  const maxL = Math.max(15, ...pts.map((p) => Math.abs(p.lateral))) * 1.2;
-  const X = (l) => w / 2 + (l / maxL) * (w / 2 - 20), Y = (d) => h - 20 - ((d - minD) / (maxD - minD)) * (h - 40);
-  g.strokeStyle = '#264a36'; g.lineWidth = 2; g.beginPath(); g.moveTo(w / 2, 10); g.lineTo(w / 2, h - 10); g.stroke();
-  g.fillStyle = '#9db8a8'; g.font = '20px sans-serif'; g.fillText('← left', 10, 24); g.fillText('right →', w - 86, 24);
-  if (st.n >= 3) { g.strokeStyle = '#62e07a88'; g.beginPath(); g.ellipse(X(st.latMean), Y(st.mean), Math.max(6, (st.latSd / maxL) * (w / 2 - 20) * 1.5), Math.max(6, (st.sd / (maxD - minD)) * (h - 40) * 1.5), 0, 0, 7); g.stroke(); }
-  for (const p of pts) { g.fillStyle = p.bad ? '#ff6b5e' : p.known === 'actual' ? '#ffffff' : '#ffc24d'; g.beginPath(); g.arc(X(p.lateral), Y(p.total), 7, 0, 7); g.fill(); }
+  const D = pts.map((p) => toU(p.total)), Lt = pts.map((p) => toU(p.lateral));
+  const dMin = Math.min(...D), dMax = Math.max(...D), pad = Math.max(4, (dMax - dMin) * 0.15);
+  let lo = Math.max(0, dMin - pad), hi = dMax + pad; if (hi - lo < 12) { const m = (hi + lo) / 2; lo = Math.max(0, m - 6); hi = lo + 12; }
+  const maxL = Math.max(10, ...Lt.map(Math.abs)) * 1.15;
+  const L0 = 78, R0 = 14, T0 = 30, B0 = 40; // plot margins (canvas px)
+  const X = (l) => L0 + ((l + maxL) / (2 * maxL)) * (w - L0 - R0), Y = (d) => h - B0 - ((d - lo) / (hi - lo)) * (h - T0 - B0);
+  const mut = '#9db8a8', grid = '#21402e';
+  g.clearRect(0, 0, w, h); g.font = '20px sans-serif'; g.lineWidth = 2; g.textBaseline = 'middle';
+  // distance axis (left): gridlines + labels
+  g.textAlign = 'right';
+  for (const t of niceTicks(lo, hi, 3)) { const y = Y(t); g.strokeStyle = grid; g.beginPath(); g.moveTo(L0, y); g.lineTo(w - R0, y); g.stroke(); g.fillStyle = mut; g.fillText(String(t), L0 - 10, y); }
+  g.textAlign = 'left'; g.textBaseline = 'top'; g.fillStyle = mut; g.fillText(`total, ${du()}`, 8, 4);
+  // left/right axis (bottom): centre line + labels
+  g.textAlign = 'center';
+  for (const t of niceTicks(-maxL, maxL, 4)) {
+    const x = X(t); if (x < L0 + 14 || x > w - R0 - 14) continue;
+    g.strokeStyle = t === 0 ? '#3d6b50' : grid; g.beginPath(); g.moveTo(x, T0 - 6); g.lineTo(x, h - B0); g.stroke();
+    g.fillStyle = mut; g.fillText(t === 0 ? 'on line' : `${Math.abs(t)} ${t < 0 ? 'L' : 'R'}`, x, h - B0 + 8);
+  }
+  g.textAlign = 'right'; g.fillText(`left / right, ${du()}`, w - R0, 4);
+  if (st.n >= 3) {
+    g.strokeStyle = '#62e07a88'; g.beginPath();
+    g.ellipse(X(toU(st.latMean)), Y(toU(st.mean)), Math.max(6, (toU(st.latSd) / (2 * maxL)) * (w - L0 - R0) * 1.5), Math.max(6, (toU(st.sd) / (hi - lo)) * (h - T0 - B0) * 1.5), 0, 0, 7); g.stroke();
+  }
+  pts.forEach((p, i) => { g.fillStyle = p.bad ? '#ff6b5e' : p.known === 'actual' ? '#ffffff' : '#ffc24d'; g.beginPath(); g.arc(X(Lt[i]), Y(D[i]), 7, 0, 7); g.fill(); });
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
 }
 
 function clubSheet(c) {
@@ -39,22 +63,22 @@ function clubSheet(c) {
   const shots = S.shots.filter((s) => s.clubId === c.id).sort((a, b) => b.ts - a.ts).slice(0, 20);
   const el = sheet(`<h2>${esc(c.name)}</h2>
     <div class="grid3" style="margin-bottom:10px">
-      <div class="metric"><b>${fdn(ex.still)}</b><span>${ex.source === 'model' ? 'model estimate' : 'expected'} ${du()}</span></div>
-      <div class="metric"><b>${st.n >= 2 ? '±' + fdn(st.sd) : '–'}</b><span>distance spread</span></div>
+      <div class="metric"><b>${fdn(ex.still)}</b><span>${ex.source === 'model' ? 'model estimate' : 'expected'} total, ${du()}</span></div>
+      <div class="metric"><b>${st.n >= 2 ? '±' + fdn(st.sd) : '–'}</b><span>total spread</span></div>
       <div class="metric"><b>${st.consistency ?? '–'}</b><span>consistency /100</span></div>
       <div class="metric"><b>${st.n ? fdn(st.min) + '–' + fdn(st.max) : '–'}</b><span>shortest–longest</span></div>
       <div class="metric"><b>${st.n >= 3 ? fside(st.latMean).replace(' ' + du(), '') : '–'}</b><span>average miss</span></div>
       <div class="metric"><b>${st.n ? Math.round(st.missLeft * 100) + ' / ' + Math.round(st.missRight * 100) + '%' : '–'}</b><span>miss left / right</span></div>
     </div>
-    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
-    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(s.actual?.total ?? s.predicted?.total)}${s.actual ? '' : '?'}</b></div>`).join('')}</div>` : ''}
+    ${st.points.length ? `<canvas class="plot" id="sc" style="height:150px" role="img" aria-label="Dispersion plot of ${esc(c.name)} shots, left/right against distance"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
+    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(s.actual?.total ?? s.predicted?.total)}${s.actual ? '' : '?'} <span class="mut small" style="font-weight:400">${du()} total</span></b></div>`).join('')}</div><p class="mut small" style="margin-top:4px">? = camera estimate, landing not confirmed.</p>` : ''}
     <h3 style="margin-top:14px">Club details</h3>
     <div class="grid3"><label class="f"><span>Name</span><input type="text" id="cn" value="${esc(c.name)}" maxlength="14"></label>
       <label class="f"><span>Loft °</span><input type="number" id="cl" value="${c.loft}" min="5" max="70" step="0.5"></label>
       <label class="f"><span>Type</span><select id="ct">${['driver', 'wood', 'hybrid', 'iron', 'wedge'].map((t) => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
     <div class="row"><button class="btn pri grow" id="cs">Save</button><button class="btn" id="ce">${c.enabled ? 'Take out of bag' : 'Put in bag'}</button><button class="btn bad" id="cd">Delete</button></div>`);
   const sc = $('#sc', el); if (sc) scatter(sc, st);
-  $$('[data-s]', el).forEach((r) => (r.onclick = () => { el.close(); shotSheet(S.shots.find((s) => s.id === r.dataset.s)); }));
+  $$('[data-s]', el).forEach((r) => pressable(r, () => { el.close(); shotSheet(S.shots.find((s) => s.id === r.dataset.s)); }));
   $('#cs', el).onclick = () => { c.name = $('#cn', el).value.trim() || c.name; c.loft = Math.min(70, Math.max(5, parseFloat($('#cl', el).value) || c.loft)); c.type = $('#ct', el).value; changed(); el.close(); };
   $('#ce', el).onclick = () => { c.enabled = !c.enabled; changed(); el.close(); };
   $('#cd', el).onclick = () => { if (!confirm(`Delete ${c.name} and its ${S.shots.filter((s) => s.clubId === c.id).length} shots?`)) return; S.shots = S.shots.filter((s) => s.clubId !== c.id); S.clubs = S.clubs.filter((x) => x.id !== c.id); changed(); el.close(); };
@@ -102,6 +126,9 @@ export function renderSettings() {
     <label class="f"><span>You play</span>${sel('hand', [['R', 'Right-handed'], ['L', 'Left-handed']], s.hand)}</label></div>
     <label class="f"><span>Starting point for distances (the app replaces this with your real numbers as you log shots)</span>${sel('skill', [['beginner', 'Newer golfer — 7 iron ≈ 105 yd, driver ≈ 170'], ['average', 'Average golfer — 7 iron ≈ 138 yd, driver ≈ 213'], ['good', 'Low handicap — 7 iron ≈ 155 yd, driver ≈ 240'], ['elite', 'Elite / tour — 7 iron ≈ 177 yd, driver ≈ 280']], s.skill)}</label>
     <label class="f"><span>GPS</span>${sel('useGps', [['1', 'On — use my location on the course'], ['0', 'Off — I will place myself on the map']], s.useGps ? 1 : 0)}</label></div>
+  <div class="card"><h2>Display &amp; alerts</h2><div class="grid2">
+    <label class="f" style="grid-column:1/-1"><span>Theme</span>${sel('theme', [['dark', 'Dark'], ['sun', 'Sunlight (high contrast)']], s.theme || 'dark')}</label>
+    <label class="f"><span>Capture alerts</span>${sel('cues', [['both', 'Sound + vibration'], ['vib', 'Vibration only'], ['sound', 'Sound only'], ['off', 'Off']], s.cues || 'both')}</label></div></div>
   <div class="card"><h2>Camera position</h2><p class="mut small">The tracker turns pixels into speeds and angles using where the phone is. Measure roughly — a pace is about 0.9 m.</p><div class="grid2">
     <label class="f"><span>Phone to ball (m)</span><input type="number" id="camDist" value="${s.camDist}" min="1" max="15" step="0.1"></label>
     <label class="f"><span>Lens height above ground (m)</span><input type="number" id="camHeight" value="${s.camHeight}" min="0.05" max="3" step="0.05"></label>
@@ -114,6 +141,7 @@ export function renderSettings() {
   bind('units', (x) => (s.units = x)); bind('hand', (x) => (s.hand = x)); bind('skill', (x) => (s.skill = x));
   bind('useGps', (x) => { s.useGps = x === '1'; if (s.useGps) startGps(); else stopGps(); });
   bind('camDist', (x) => (s.camDist = Math.min(15, Math.max(1, parseFloat(x) || 3)))); bind('camHeight', (x) => (s.camHeight = Math.min(3, Math.max(0.05, parseFloat(x) || 1))));
+  bind('theme', (x) => applyTheme(x)); bind('cues', (x) => (s.cues = x));
   bind('eqFocal', (x) => (s.eqFocal = +x)); bind('procLong', (x) => (s.procLong = +x));
   $('#exp', v).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `caddie-cam-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
   $('#imp', v).onclick = () => $('#impf', v).click();
