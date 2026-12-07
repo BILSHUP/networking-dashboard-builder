@@ -49,6 +49,11 @@ export function makeCamera(o) {
       if (Z < 0.05) return null;
       return [cx + (f * (q[0] * rt[0] + q[1] * rt[1])) / Z, cy + (f * (q[0] * dn[0] + q[1] * dn[1] + q[2] * dn[2])) / Z, Z];
     },
+    /** World-space direction of the ray through pixel (u, v); inverse of project() up to scale. */
+    ray(u, v) {
+      const a = (u - cx) / f, b = (v - cy) / f;
+      return [fw[0] + a * rt[0] + b * dn[0], fw[1] + a * rt[1] + b * dn[1], fw[2] + a * rt[2] + b * dn[2]];
+    },
   };
 }
 
@@ -143,10 +148,13 @@ export function fitLaunch(obs, cam, prior, o = {}) {
   return { launch, measured, rms: Math.sqrt(se / n), n, t0: L.t0, duration: dur };
 }
 
-/** Project a simulated flight into the image (for drawing the fitted tracer over the video). */
-export function projectFlight(cam, launch, z0 = 0, maxT = 8) {
+/**
+ * Project a simulated flight into the image (for drawing the tracer over the video).
+ * Each point is [u, v, depth (m), time (s), height (m)].
+ */
+export function projectFlight(cam, launch, z0 = 0, maxT = 12) {
   const sim = simulate(launch, { z0: z0 + 0.0213 }, { dt: 0.01, maxT });
   const out = [];
-  for (const p of sim.pts) { const q = cam.project([p.x, p.y, Math.max(0.0213, p.z)]); if (q) out.push(q); }
+  for (const p of sim.pts) { const q = cam.project([p.x, p.y, Math.max(0.0213, p.z)]); if (q) out.push([q[0], q[1], q[2], p.t, p.z]); }
   return out;
 }

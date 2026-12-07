@@ -1,6 +1,37 @@
 // Camera capture: live trigger-on-impact recording, and frame extraction from a recorded video file.
 import { ballPatchScore } from './detect.js';
 
+/**
+ * Grey (luma) at full size for the tracker, plus colour at quarter size for the replay.
+ * c holds [Cb, Cr] per 4x4 block — a few KB per frame instead of megabytes of RGBA.
+ */
+export function chromaSize(W, H) { return { cw: Math.ceil(W / 4), ch: Math.ceil(H / 4) }; }
+export function toYC(rgba, W, H, g, c) {
+  toGray(rgba, g);
+  const { cw, ch } = chromaSize(W, H);
+  for (let y = 0, j = 0; y < ch; y++) {
+    const yy = Math.min(H - 1, y * 4 + 1);
+    for (let x = 0; x < cw; x++, j += 2) {
+      const k = yy * W + Math.min(W - 1, x * 4 + 1), i = k * 4, Y = g[k];
+      c[j] = Math.max(0, Math.min(255, 128 + 0.564 * (rgba[i + 2] - Y)));
+      c[j + 1] = Math.max(0, Math.min(255, 128 + 0.713 * (rgba[i] - Y)));
+    }
+  }
+}
+/** Rebuild an RGBA frame from luma + low-res chroma. */
+export function paintFrame(fr, W, H, out) {
+  const g = fr.g, c = fr.c;
+  if (!c) { for (let i = 0, j = 0; i < g.length; i++, j += 4) { out[j] = out[j + 1] = out[j + 2] = g[i]; out[j + 3] = 255; } return; }
+  const cw = Math.ceil(W / 4);
+  for (let y = 0, i = 0, j = 0; y < H; y++) {
+    const row = (y >> 2) * cw * 2;
+    for (let x = 0; x < W; x++, i++, j += 4) {
+      const q = row + (x >> 2) * 2, Y = g[i], cb = c[q] - 128, cr = c[q + 1] - 128;
+      out[j] = Y + 1.403 * cr; out[j + 1] = Y - 0.344 * cb - 0.714 * cr; out[j + 2] = Y + 1.773 * cb; out[j + 3] = 255;
+    }
+  }
+}
+
 export function toGray(rgba, out) {
   for (let i = 0, j = 0; j < out.length; i += 4, j++) out[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
   return out;
@@ -53,9 +84,11 @@ export class LiveCapture {
     if (!this.armed) return;
     this.ctx.drawImage(this.video, 0, 0, this.W, this.H);
     const max = Math.max(8, Math.ceil(this.pre * Math.max(30, this.fps)));
-    const g = (!this.collect && this.ring.length >= max ? this.ring.shift().g : new Uint8Array(this.W * this.H));
-    toGray(this.ctx.getImageData(0, 0, this.W, this.H).data, g);
-    const fr = { t, g };
+    const old = !this.collect && this.ring.length >= max ? this.ring.shift() : null;
+    const cs = chromaSize(this.W, this.H);
+    const g = old ? old.g : new Uint8Array(this.W * this.H), c = old ? old.c : new Uint8Array(cs.cw * cs.ch * 2);
+    toYC(this.ctx.getImageData(0, 0, this.W, this.H).data, this.W, this.H, g, c);
+    const fr = { t, g, c };
     if (this.collect) {
       this.collect.push(fr);
       if (t - this.trigT >= this.post) { const frames = this.collect; this.collect = null; this.armed = null; this.ring = []; this.onShot?.(frames); }
@@ -100,7 +133,9 @@ export async function framesFromVideo(video, { tStart, tEnd, fps = 60, slowmo = 
     const t = tStart + i * step + step * 0.5;
     await seek(t);
     ctx.drawImage(video, 0, 0, W, H);
-    frames.push({ t: (t - tStart) / slowmo, g: toGray(ctx.getImageData(0, 0, W, H).data, new Uint8Array(W * H)) });
+    const cs = chromaSize(W, H), g = new Uint8Array(W * H), c = new Uint8Array(cs.cw * cs.ch * 2);
+    toYC(ctx.getImageData(0, 0, W, H).data, W, H, g, c);
+    frames.push({ t: (t - tStart) / slowmo, g, c });
     onProgress?.((i + 1) / n);
   }
   return { frames, W, H };

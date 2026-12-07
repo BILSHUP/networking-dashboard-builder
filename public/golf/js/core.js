@@ -4,6 +4,7 @@ import { airDensity, typicalLaunch, MPH, YD } from './physics.js';
 import { predict, strength, clubStats } from './learn.js';
 import { dist, bearing, offset, decompose } from './geo.js';
 import * as courseApi from './course.js';
+import { trustedLabel, isConfirmed } from './calib.js';
 
 export const S = load();
 export const persist = () => save(S);
@@ -133,10 +134,10 @@ export function curPos() {
 export function setActual(shot, p, src = 'drag') {
   if (!shot.start || shot.aim == null) return;
   const d = decompose(shot.start, shot.aim, p);
-  shot.actual = { lat: p.lat, lng: p.lng, total: d.along, lateral: d.right, src };
+  shot.actual = { lat: p.lat, lng: p.lng, total: d.along, lateral: d.right, src, at: Date.now() };
 }
 export function setActualManual(shot, total, lateral = 0) {
-  shot.actual = { total, lateral, src: 'typed' };
+  shot.actual = { total, lateral, src: 'typed', at: Date.now() };
   if (shot.start && shot.aim != null) Object.assign(shot.actual, offset(shot.start, shot.aim, total, lateral));
 }
 
@@ -150,7 +151,7 @@ export function addShot(o) {
   const pos = curPos();
   if (r && h) {
     const prev = holeShots(r, h.n).pop();
-    if (prev && prev.start && pos && pos.src === 'gps' && dist(pos, prev.start) > 8 && (!prev.actual || prev.actual.src !== 'gps')) setActual(prev, pos, 'gps');
+    if (prev && prev.start && pos && pos.src === 'gps' && dist(pos, prev.start) > 8 && (!prev.actual || (prev.actual.src !== 'gps' && !trustedLabel(prev.actual)))) setActual(prev, pos, 'gps');
   }
   const start = pos ? { lat: pos.lat, lng: pos.lng } : null;
   const aim = start && h?.pin ? bearing(start, h.pin) : null;
@@ -171,6 +172,6 @@ export function addShot(o) {
   return shot;
 }
 export function deleteShot(id) { const i = S.shots.findIndex((s) => s.id === id); if (i >= 0) S.shots.splice(i, 1); changed(); }
-export const pendingShot = () => { const r = round(), h = curHole(r); if (!r || !h) return null; const l = holeShots(r, h.n).pop(); return l && !l.actual && l.predicted?.lat != null ? l : null; };
+export const pendingShot = () => { const r = round(), h = curHole(r); if (!r || !h) return null; const l = holeShots(r, h.n).pop(); return l && !isConfirmed(l) && l.predicted?.lat != null ? l : null; };
 
 export { courseApi, dist, bearing, offset, decompose };

@@ -25,7 +25,14 @@ export const CONTACTS = {
 /** Best-known result of a shot: the confirmed landing if there is one, else the camera prediction. */
 export function result(shot) {
   if (shot.actual && shot.actual.excluded && shot.source !== 'camera') return null; // "estimate is right" on a manual log adds no information
-  if (shot.actual && shot.actual.total != null) return { total: shot.actual.total, lateral: shot.actual.lateral ?? 0, known: 'actual' };
+  const a = shot.actual, cam = shot.source === 'camera' && shot.predicted;
+  if (a && a.total != null) {
+    // an in-app mark may confirm only the distance or only the direction: the rest stays an estimate
+    const dOk = a.distKnown !== false, lOk = a.dirKnown !== false;
+    if (dOk) return { total: a.total, lateral: lOk ? a.lateral ?? 0 : cam ? shot.predicted.lateral : 0, known: 'actual' };
+    if (cam) return { total: shot.predicted.total, lateral: lOk ? (a.lateral / Math.max(1, a.total)) * shot.predicted.total : shot.predicted.lateral, known: 'camera' };
+    return null;
+  }
   if (shot.source === 'camera' && shot.predicted) return { total: shot.predicted.total, lateral: shot.predicted.lateral, known: 'camera' };
   return null;
 }
@@ -49,7 +56,7 @@ export function strength(state) {
   const cache = {};
   for (const s of state.shots) {
     const c = byId[s.clubId];
-    if (!c || !s.actual || s.actual.excluded || !(s.actual.total > 3) || !full(s) || BAD_CONTACT.has(s.contact)) continue;
+    if (!c || !s.actual || s.actual.excluded || s.actual.distKnown === false || !(s.actual.total > 3) || !full(s) || BAD_CONTACT.has(s.contact)) continue;
     cache[c.id] ??= modelTotal(c, f).total;
     ratios.push(clamp(s.actual.total / cache[c.id], 0.5, 1.6));
   }
@@ -112,16 +119,35 @@ export function expected(state, club, env) {
  * Per-club values are shrunk toward the global value, the global toward "no correction".
  */
 export function corrections(state, clubId) {
-  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded);
-  const calc = (list, k, d0, a0) => {
-    const d = list.map((s) => clamp(s.actual.total / Math.max(1, s.raw.total), 0.6, 1.6));
-    const a = list.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
-    const n = list.length;
-    return { distRatio: (median(d) * n + d0 * k) / (n + k), angBias: (median(a) * n + a0 * k) / (n + k), n };
+  const none = { distRatio: 1, carryRatio: 1, angBias: 0, n: 0, nDist: 0, nDir: 0, off: true };
+  if (state.settings?.useCorrections === false) return clubId ? { ...none, global: none } : none;
+  const since = state.settings?.corrSince || 0;
+  // "start again" counts from when the landing was marked, not when the shot was hit
+  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded && (s.actual.at || s.ts) >= since);
+  // A mark can carry a distance, a direction, or both. Face-on footage cannot see left/right, so its
+  // offline numbers say nothing about the tracker's direction error. Eyeballed marks count half.
+  const distRow = (s) => s.actual.distKnown !== false, dirRow = (s) => s.actual.dirKnown !== false && s.fit?.view !== 'faceon';
+  const w = (s) => (s.actual.src === 'calib' && s.actual.how === 'eye' ? 0.5 : 1);
+  const wsum = (l) => l.reduce((t, s) => t + w(s), 0);
+  const ratio = (s) => s.actual.total / Math.max(1, s.raw.total);
+  // weighted median: a launch-monitor mark really does outvote an eyeballed one
+  const wmed = (vals, list) => { const o = vals.map((v, i) => [v, w(list[i])]).sort((a, b) => a[0] - b[0]); const h = o.reduce((t, x) => t + x[1], 0) / 2; let c = 0; for (let i = 0; i < o.length; i++) { c += o[i][1]; if (Math.abs(c - h) < 1e-9 && i + 1 < o.length) return (o[i][0] + o[i + 1][0]) / 2; if (c > h) return o[i][0]; } return o.length ? o[o.length - 1][0] : 0; };
+  const shrink = (vals, list, k, prior) => { const n = wsum(list); return n ? (wmed(vals, list) * n + prior * k) / (n + k) : prior; };
+  const calc = (list, k, d0, c0, a0) => {
+    const dl = list.filter(distRow), al = list.filter(dirRow), cl = dl.filter((s) => s.actual.carry > 0 && s.raw.carry > 0);
+    const d = dl.map((s) => clamp(ratio(s), 0.6, 1.6));
+    const c = cl.map((s) => clamp(s.actual.carry / s.raw.carry, 0.6, 1.6));
+    const a = al.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
+    const distRatio = shrink(d, dl, k, d0);
+    // carry: measured carries where there are some, leaning on the overall distance correction (or c0) otherwise
+    const carryRatio = shrink(c, cl, k, c0 ?? distRatio);
+    return { distRatio, carryRatio, angBias: shrink(a, al, k, a0), n: list.length, nDist: dl.length, nDir: al.length, nCarry: cl.length };
   };
-  const g = calc(rows, 5, 1, 0);
+  const g = calc(rows, 5, 1, null, 0);
   if (!clubId) return g;
-  const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.angBias);
+  const mine = rows.filter((s) => s.clubId === clubId), dOwn = calc(mine, 4, g.distRatio, g.distRatio, g.angBias).distRatio;
+  // a club's carry leans on its own distance correction, scaled by how carry relates to total over all clubs
+  const c = calc(mine, 4, g.distRatio, (dOwn * g.carryRatio) / g.distRatio, g.angBias);
   return { ...c, global: g };
 }
 
@@ -140,7 +166,7 @@ export function predict(state, club, launch, env, tags = {}) {
     const total = sim.total * cor.distRatio;
     const conf = clamp(cor.n / 8, 0, 1); // more confirmed shots -> tighter ellipse
     return {
-      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: sim.carry * cor.distRatio,
+      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: Math.min(sim.carry * cor.carryRatio, total), // carry and total are learned separately; never show carry past total
       sdAlong: Math.max(4, total * (0.1 - 0.04 * conf)), sdLat: Math.max(4, total * (0.09 - 0.03 * conf)),
       raw: { total: sim.total, lateral: sim.totalLateral, carry: sim.carry }, sim, cor,
     };
@@ -169,8 +195,14 @@ export function recommend(state, distance, env) {
 
 /** Prediction error over time (confirmed shots only) — the visible proof the model is learning. */
 export function accuracy(state) {
-  const rows = state.shots.filter((s) => s.predicted && s.actual && s.actual.total != null && !s.actual.excluded).sort((a, b) => a.ts - b.ts);
-  const errs = rows.map((s) => Math.hypot(s.predicted.total - s.actual.total, s.predicted.lateral - s.actual.lateral));
+  // compare only what the golfer actually confirmed: a distance-only mark says nothing about offline
+  // and a direction-only mark nothing about distance
+  const rows = state.shots.filter((s) => s.predicted && s.actual && s.actual.total != null && !s.actual.excluded && (s.actual.distKnown !== false || s.actual.dirKnown !== false)).sort((a, b) => a.ts - b.ts);
+  const errs = rows.map((s) => {
+    const a = s.actual, dOk = a.distKnown !== false, lOk = a.dirKnown !== false;
+    const scale = dOk ? 1 : s.predicted.total / Math.max(1, a.total);
+    return Math.hypot(dOk ? s.predicted.total - a.total : 0, lOk ? s.predicted.lateral - a.lateral * scale : 0);
+  });
   const half = Math.floor(errs.length / 2);
   return {
     n: errs.length, errs, mean: mean(errs),

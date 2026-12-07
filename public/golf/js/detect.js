@@ -610,6 +610,14 @@ export function candidates(frames, i, W, H, o = {}) {
   const Tc = o.threshold ?? Math.max(4.5, 3.8 * sig), TLc = o.threshold != null ? TL : Math.max(2.7, Tc * 0.5);
   // edges leave residue after sub-pixel alignment / compression: demand more contrast on strong edges
   const edgeK = (shP || shN) ? 0.45 : 0.15;
+  // o.noiseMap: per 8x8 block, how strongly that spot "flickers" on its own before the swing (leaves in the
+  // wind, compression blocks that keep changing, parallax edges). A blob there must beat that level.
+  // o.collect: instead of finding blobs, record each block's strongest response into this array.
+  // o.nmOff: this frame's camera shift; the map is kept in shake-free (frame 0) pixels.
+  // o.nmCap: the map can raise the threshold to at most this.
+  const nm = o.noiseMap, coll = o.collect, bw = (W + 7) >> 3, bh = (H + 7) >> 3, ox = o.nmOff?.dx ?? 0, oy = o.nmOff?.dy ?? 0;
+  const nmCap = o.nmCap ?? 2.5 * T;
+  const blk = (x, y) => { const bx = (x - ox) >> 3, by = (y - oy) >> 3; return bx < 0 || by < 0 || bx >= bw || by >= bh ? -1 : by * bw + bx; };
   const mask = new Float32Array(W * H), seed = new Uint8Array(W * H);
   const da = scratch(0, W * H), db = scratch(1, W * H);
   const BS = 32, BW = Math.ceil(W / BS), BH = Math.ceil(H / BS), bsum = new Float32Array(BW * BH), bn = new Uint16Array(BW * BH);
@@ -634,16 +642,20 @@ export function candidates(frames, i, W, H, o = {}) {
     const brow = ((y / BS) | 0) * BW;
     for (let x = 1; x < W - 1; x++) {
     const k = y * W + x, a = da[k], b = db[k];
-    const c = clean[brow + ((x / BS) | 0)], tl = c ? TLc : TL, t = c ? Tc : T;
+    const c = clean[brow + ((x / BS) | 0)];
+    let tl = c ? TLc : TL, t = c ? Tc : T;
     let m = 0;
     if (a > tl && b > tl) m = Math.min(a, b); else if (a < -tl && b < -tl) m = Math.min(-a, -b); else continue;
     const ge = Math.max(Math.abs(p[k + 1] - p[k - 1]) + Math.abs(p[k + W] - p[k - W]), Math.abs(nx[k + 1] - nx[k - 1]) + Math.abs(nx[k + W] - nx[k - W])) * 0.5;
     m -= edgeK * ge;
+    if (coll) { const bi = blk(x, y); if (bi >= 0 && m > coll[bi]) coll[bi] = m; continue; }
+    if (nm) { const bi = blk(x, y), lv = bi < 0 ? 0 : Math.min(nmCap, nm[bi] * 1.15); if (lv > t) { t = lv; tl = Math.max(tl, lv * 0.5); } }
     if (m <= tl) continue;
     mask[k] = m;
     if (m > t) seed[k] = 1;
     }
   }
+  if (coll) return [];
   // hysteresis connected components: a blob needs at least one strong pixel, grows through weak ones
   let blobs = [];
   const stack = [];
@@ -670,8 +682,158 @@ export function candidates(frames, i, W, H, o = {}) {
   }
   if (blobs.length > 1 && blobs.length < 600) blobs = mergeNear(blobs, o.mergeGap ?? 3);
   blobs = blobs.filter((b) => b.area >= minArea && b.area <= maxArea);
+  // clutter (compression blocks flickering, grain): when a frame throws up many weak specks, keep only the
+  // ones that clearly stand out from the typical speck. A ball, even a faint far one, is several times stronger.
+  if (blobs.length > (o.clutterN ?? 60)) {
+    const med = (f) => { const v = blobs.map(f).sort((a, b) => a - b); return v[v.length >> 1]; };
+    const sw0 = med((b) => b.sw), pk0 = med((b) => b.peak);
+    // strong overall (a streak) or sharply peaked (a small far ball)
+    blobs = blobs.filter((b) => b.sw >= 3 * sw0 || b.peak >= 2.2 * pk0);
+  }
   if (blobs.length > maxBlobs) blobs = blobs.sort((a, b) => b.sw - a.sw).slice(0, maxBlobs);
   return blobs.map((b) => ({ x: b.x, y: b.y, area: b.area, w: b.w, h: b.h, c: b.sw / b.area }));
+}
+
+
+/**
+ * Per-frame sensor noise (sigma, grey levels): the smallest robust difference among a few early neighbour
+ * pairs, each aligned for camera motion first (nbr(i, -1): how frame i-1 lines up with frame i).
+ */
+function frameNoise(frames, W, H, nbr) {
+  let best = Infinity;
+  for (let i = 1; i < Math.min(frames.length, 5); i++) {
+    const sh = nbr ? nbr(i, -1) : { dx: 0, dy: 0, gain: 1 };
+    best = Math.min(best, diffSigma(frames[i].g, frames[i - 1].g, W, H, sh));
+  }
+  return best / Math.SQRT2;
+}
+
+/** [1 2 1] x [1 2 1] / 16 blur (separable, edges clamped) into a new Uint8Array; tmp is a reusable W*H scratch. */
+function blur121(g, W, H, tmp) {
+  const t = tmp || new Uint16Array(W * H), out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const r = y * W; for (let x = 0; x < W; x++) t[r + x] = g[r + Math.max(0, x - 1)] + 2 * g[r + x] + g[r + Math.min(W - 1, x + 1)]; }
+  for (let y = 0; y < H; y++) { const a = Math.max(0, y - 1) * W, b = y * W, c = Math.min(H - 1, y + 1) * W; for (let x = 0; x < W; x++) out[b + x] = (t[a + x] + 2 * t[b + x] + t[c + x] + 8) >> 4; }
+  return out;
+}
+
+/**
+ * Block map (8x8, shake-free pixels) of the strongest "fast small thing" response each spot produces on its own
+ * before the swing: the third-highest over up to 6 frames, so the club or body passing a spot once or twice
+ * does not count. Frames in the last 0.12 s before impact (the downswing) are not used, and the area around
+ * the resting ball, where the first sightings must be found, is left at zero. null if too few frames.
+ */
+function noiseMap(frames, W, H, from, iA, nbr, offAt, ball, r) {
+  const tCut = frames[iA].t - 0.12, idx = [];
+  for (let i = Math.max(1, from); i <= iA - 2; i++) if (frames[i + 1].t <= tCut) idx.push(i);
+  if (idx.length < 3) return null;
+  const pick = idx.length <= 6 ? idx : Array.from({ length: 6 }, (_, j) => idx[Math.round((j * (idx.length - 1)) / 5)]);
+  const nb = ((W + 7) >> 3) * ((H + 7) >> 3), maps = pick.map(() => new Float32Array(nb));
+  pick.forEach((i, j) => {
+    candidates(frames, i, W, H, { prev: nbr(i, -1), next: nbr(i, 1), collect: maps[j], nmOff: offAt(i) });
+  });
+  const out = new Float32Array(nb), v = new Float32Array(pick.length);
+  for (let b = 0; b < nb; b++) { for (let j = 0; j < pick.length; j++) v[j] = maps[j][b]; v.sort(); out[b] = v[Math.max(0, v.length - 3)]; }
+  const bw = (W + 7) >> 3, R = Math.max(32, 10 * r);
+  for (let y = Math.max(0, (ball[1] - R) >> 3); y <= Math.min(((H + 7) >> 3) - 1, (ball[1] + R) >> 3); y++)
+    for (let x = Math.max(0, (ball[0] - R) >> 3); x <= Math.min(bw - 1, (ball[0] + R) >> 3); x++) if (Math.hypot(x * 8 + 4 - ball[0], y * 8 + 4 - ball[1]) <= R) out[y * bw + x] = 0;
+  return out;
+}
+
+/**
+ * Least-squares v = c0 + c1*t + c2*t^2 (deg 2 needs 4+ points, else linear). t is rescaled by `unit` (a frame
+ * interval) so the system is well conditioned at any frame rate; coefficients come back per second.
+ */
+function polyFit(tv, unit, maxDeg = 2) {
+  const deg = Math.min(maxDeg, tv.length >= 4 ? 2 : 1), n = deg + 1, A = Array.from({ length: n }, () => new Float64Array(n + 1));
+  for (const [t0, v] of tv) { const t = t0 / unit, p = [1, t, t * t]; for (let a = 0; a < n; a++) { for (let b = 0; b < n; b++) A[a][b] += p[a] * p[b]; A[a][n] += p[a] * v; } }
+  const scale = A[0][0];
+  for (let c = 0; c < n; c++) { // Gauss-Jordan
+    let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    [A[c], A[piv]] = [A[piv], A[c]];
+    if (Math.abs(A[c][c]) < 1e-9 * scale) return null;
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return [A[0][n] / A[0][0], A[1][n] / A[1][1] / unit, deg === 2 ? A[2][n] / A[2][2] / (unit * unit) : 0];
+}
+
+/**
+ * Second look at the frames the track skipped (and a few after its end): predict where the ball should be
+ * from the track itself, then search only a small window there with a matched filter - the three-frame
+ * difference averaged along the direction of travel over about the streak's length. A faint, long blur
+ * streak or a ball smeared by compression adds up along its length while noise does not, so it can be found
+ * at a far lower contrast than the frame-wide blob search needs. pts are linkTrack points (shake-free).
+ */
+function fillGaps(frames, W, H, pts, i0, times, cam, nbr, nK, strong) {
+  if (pts.length < 3) return pts;
+  const out = pts.slice(), have = new Set(pts.map((p) => p.k));
+  const dts = []; for (let k = 1; k < times.length; k++) dts.push(times[k] - times[k - 1]);
+  dts.sort((a, b) => a - b);
+  const unit = Math.max(1e-4, dts[dts.length >> 1] || 1 / 60);
+  // predictions use detected points only, so a fill never steers the next one
+  const look = (k, ahead) => {
+    const i = i0 + k; if (i < 1 || i >= frames.length - 1 || k >= nK) return null;
+    const near = pts.slice().sort((a, b) => Math.abs(a.k - k) - Math.abs(b.k - k)).slice(0, ahead ? 4 : 6);
+    // past the end a one-sided quadratic swings wildly: extrapolate the last few points linearly
+    const t0 = times[k], fx = polyFit(near.map((p) => [times[p.k] - t0, p.x]), unit, ahead ? 1 : 2), fy = polyFit(near.map((p) => [times[p.k] - t0, p.y]), unit, ahead ? 1 : 2);
+    if (!fx || !fy) return null;
+    const vx = fx[1], vy = fy[1], sp = Math.hypot(vx, vy), step = sp * unit;
+    // very fast early flight (50+ px per frame, a long streak): the filter cannot cover the streak to find
+    // its centre, and a fast ball is big enough for the frame-wide search anyway
+    if (!(step > 0.5) || step > 50) return null;
+    const ux = vx / sp, uy = vy / sp, Lh = Math.max(1, Math.min(15, Math.round(step * 0.3)));
+    const R = Math.round(Math.min(30, ahead ? Math.max(8, 0.3 * step + 2 * ahead) : Math.max(6, 0.25 * step)));
+    const [cx, cy] = cam.fromRef(i, fx[0], fy[0]); // frame-i pixels
+    if (cx < 2 || cy < 2 || cx > W - 3 || cy > H - 3) return null;
+    // the two differences (vs. the aligned previous and next frames) on the window plus the filter's reach
+    const M = R + Lh + 2, x0 = Math.max(1, Math.floor(cx - M)), x1 = Math.min(W - 2, Math.ceil(cx + M)), y0 = Math.max(1, Math.floor(cy - M)), y1 = Math.min(H - 2, Math.ceil(cy + M));
+    const ww = x1 - x0 + 1, hh = y1 - y0 + 1, A = new Float32Array(ww * hh), B = new Float32Array(ww * hh);
+    // neighbours lined up with frame i around this spot (a moving camera's field, taken as a local shift here)
+    const local = (s) => { if (!s.field) return s; const q = fieldAt(s.field, cx, cy); return { dx: q[0], dy: q[1], gain: s.gain }; };
+    const g = frames[i].g, P = frames[i - 1].g, N = frames[i + 1].g, sp_ = local(nbr(i, -1)), sn = local(nbr(i, 1));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const k2 = y * W + x, q = (y - y0) * ww + x - x0, v = g[k2];
+      // strong edges leave residue after sub-pixel alignment: take it off, as candidates() does
+      const ge = (Math.abs(P[k2 + 1] - P[k2 - 1]) + Math.abs(P[k2 + W] - P[k2 - W]) + Math.abs(N[k2 + 1] - N[k2 - 1]) + Math.abs(N[k2 + W] - N[k2 - W])) * 0.25 * 0.3;
+      const a = v - sp_.gain * bil(P, W, H, x + sp_.dx, y + sp_.dy), b = v - sn.gain * bil(N, W, H, x + sn.dx, y + sn.dy);
+      A[q] = Math.sign(a) * Math.max(0, Math.abs(a) - ge); B[q] = Math.sign(b) * Math.max(0, Math.abs(b) - ge);
+    }
+    // matched filter along the direction of travel (3 px wide), sampled on the window
+    const offs = []; for (let a = -Lh; a <= Lh; a++) for (let w = -1; w <= 1; w++) offs.push(Math.round(ux * a - uy * w), Math.round(uy * a + ux * w));
+    const no = offs.length / 2;
+    const filt = (F, X, Y) => { let s2 = 0; for (let j = 0; j < offs.length; j += 2) { const xx = X + offs[j], yy = Y + offs[j + 1]; if (xx >= 0 && yy >= 0 && xx < ww && yy < hh) s2 += F[yy * ww + xx]; } return s2 / no; };
+    const xs = [], ys = [], fa = [], fb = [];
+    for (let y = Math.round(cy - R); y <= Math.round(cy + R); y++) for (let x = Math.round(cx - R); x <= Math.round(cx + R); x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > R * R || x < 1 || y < 1 || x > W - 2 || y > H - 2) continue;
+      xs.push(x); ys.push(y); fa.push(filt(A, x - x0, y - y0)); fb.push(filt(B, x - x0, y - y0));
+    }
+    if (xs.length < 20) return null;
+    // noise of each filtered difference on its own (a plain difference is not zero-inflated like min(a,b))
+    const mad = (v) => { const m = v.slice().sort((p, q) => p - q)[v.length >> 1], d = v.map((x) => Math.abs(x - m)).sort((p, q) => p - q); return 1.4826 * d[d.length >> 1]; };
+    const sig = Math.max(0.6, mad(fa), mad(fb));
+    // the strongest spot where both differences agree, favouring the prediction
+    let bi = -1, bs = 0;
+    for (let q = 0; q < xs.length; q++) {
+      if (Math.sign(fa[q]) !== Math.sign(fb[q])) continue;
+      const v = Math.min(Math.abs(fa[q]), Math.abs(fb[q])), d2 = ((xs[q] - cx) ** 2 + (ys[q] - cy) ** 2) / (R * R);
+      if (v >= 5 * sig && v >= 3 && v * (1 - 0.4 * d2) > bs) { bs = v * (1 - 0.4 * d2); bi = q; }
+    }
+    if (bi < 0) return null;
+    const sg = Math.sign(fa[bi]), pk = Math.min(Math.abs(fa[bi]), Math.abs(fb[bi]));
+    let sx = 0, sy = 0, sw = 0;
+    for (let q = 0; q < xs.length; q++) {
+      if (Math.sign(fa[q]) !== sg || Math.sign(fb[q]) !== sg || Math.hypot(xs[q] - xs[bi], ys[q] - ys[bi]) > Lh + 2) continue;
+      const v = Math.min(Math.abs(fa[q]), Math.abs(fb[q])); if (v < 0.6 * pk) continue;
+      sx += xs[q] * v; sy += ys[q] * v; sw += v;
+    }
+    const [rx, ry] = cam.toRef(i, sx / sw, sy / sw);
+    return { k, x: rx, y: ry, area: 0, filled: true };
+  };
+  const first = pts[0].k, last = pts[pts.length - 1].k;
+  for (let k = first + 1; k < last; k++) if (!have.has(k)) { const p = look(k, 0); if (p) out.push(p); }
+  // a little way past the end, only for a convincing track, and stop at the first miss: once the ball has
+  // landed, gone behind something or faded, the search would only wander through clutter
+  if (strong) for (let k = last + 1, n = 1; n <= 4; k++, n++) { const p = look(k, n); if (!p) break; out.push(p); }
+  return out.sort((a, b) => a.k - b.k);
 }
 
 /** A blurred ball breaks into fragments along its streak; join same-sign blobs whose boxes nearly touch. */
@@ -700,8 +862,8 @@ function mergeNear(blobs, gap) {
  * o.dirOk(dx,dy) restricts the first move (e.g. "toward the target and not downward").
  */
 export function linkTrack(cands, times, ball, tStill, o = {}) {
-  const minStart = o.minStart ?? 5, dirOk = o.dirOk || (() => true), beamW = 32, maxMiss = o.maxMiss ?? 3;
-  const seedFrames = o.seedFrames ?? 5, maxStart = o.maxStart ?? Infinity;
+  const minStart = o.minStart ?? 5, dirOk = o.dirOk || (() => true), beamW = o.beamW ?? 32, maxMiss = o.maxMiss ?? 3;
+  const seedFrames = o.seedFrames ?? 5, maxStart = o.maxStart ?? Infinity, maxCoast = o.maxCoast ?? 6;
   let beams = [];
   const frames = cands.length;
   // seeds: first sighting within the first few frames after impact
@@ -710,7 +872,7 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
       const dx = c.x - ball[0], dy = c.y - ball[1], d = Math.hypot(dx, dy);
       if (d < minStart || d > maxStart || !dirOk(dx, dy)) continue;
       if (o.W && (c.x < 3 || c.y < 3 || c.x > o.W - 4 || c.y > o.H - 4)) continue; // edge junk, not a ball leaving the tee
-      beams.push({ pts: [{ k, x: c.x, y: c.y, area: c.area }], miss: 0, cost: k * 2, last: k });
+      beams.push({ pts: [{ k, x: c.x, y: c.y, area: c.area }], miss: 0, cost: k * 2, hitCost: k * 2, last: k });
     }
   }
   if (!beams.length) return o.withScore ? { pts: [], score: -Infinity } : [];
@@ -737,7 +899,11 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
       const px = a.x + vx * dtN * ratio, py = a.y + vy * dtN * ratio;
       const step = Math.hypot(vx, vy) * dtN;
       const loose = P.length === 1; // velocity from the rest position is only a rough guess
-      const gate = loose ? Math.max(8, step * 1.2) : Math.max(5, step * 0.45);
+      let gate = loose ? Math.max(8, step * 1.2) : Math.max(5, step * 0.45);
+      // after a long gap the straight-line prediction drifts off the curving, slowing path; do not let the
+      // gate grow with the gap or anything on a similar line gets attached
+      const gap = k - a.k;
+      if (!loose && gap > 2) gate = Math.min(gate, 6 + (0.45 * step * 3) / gap);
       const near = cands[k].map((c) => ({ c, d: Math.hypot(c.x - px, c.y - py) })).filter((q) => q.d <= gate).sort((q, r) => q.d - r.d).slice(0, 3);
       for (const { c, d } of near) {
         if (loose) { // must continue roughly along the ray from the ball through the first sighting
@@ -748,9 +914,12 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
           if (along < 0.25 * step) continue;
         }
         const g = loose ? c : streakGroup(cands[k], c, vx, vy, step, o.ballR ?? 3);
-        next.push({ pts: [...P, { k, x: g.x, y: g.y, area: g.area }], miss: 0, cost: b.cost + d / Math.max(4, gate), last: k });
+        const cost = b.cost + d / Math.max(4, gate);
+        next.push({ pts: [...P, { k, x: g.x, y: g.y, area: g.area }], miss: 0, cost, hitCost: cost, last: k });
       }
-      if (b.miss < maxMiss) next.push({ ...b, miss: b.miss + 1, cost: b.cost + 1.5, last: k, coast: true });
+      // an established track (4+ points) may coast longer: the ball can vanish for a few frames in glare,
+      // against a cloud of the same brightness, or under heavy compression, and reappear on the same curve
+      if (b.miss < (P.length >= 4 ? maxCoast : maxMiss)) next.push({ ...b, miss: b.miss + 1, cost: b.cost + 1.5, last: k, coast: true });
       else done.push(b);
     }
     next.sort((p, q) => score(q) - score(p));
@@ -758,9 +927,12 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
     if (!beams.length) break;
   }
   done = done.concat(beams);
-  done.sort((p, q) => score(q) - score(p));
+  // rank finished tracks without the misses after their last point: a track that ran out of coasting
+  // frames is not worse than one that was cut off by the end of the clip
+  const final = (b) => b.pts.length * 3 - (b.hitCost ?? b.cost);
+  done.sort((p, q) => final(q) - final(p));
   const best = done[0];
-  if (o.withScore) return best ? { pts: best.pts, score: score(best) } : { pts: [], score: -Infinity };
+  if (o.withScore) return best ? { pts: best.pts, score: final(best) } : { pts: [], score: -Infinity };
   return best ? best.pts : [];
 }
 
@@ -791,7 +963,7 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   const mb = o.measure === false ? null : measureBall(allFrames[0].g, W, H, ball, Math.max(6, r * 2));
   if (mb) r = Math.max(2, Math.min(r * 1.5, Math.round(mb.r + 0.5)));
   const keep = o.dedupe === false ? allFrames.map((_, i) => i) : dedupe(allFrames, W, H);
-  const frames = keep.map((i) => allFrames[i]);
+  let frames = keep.map((i) => allFrames[i]);
   if (frames.length < 6) return { error: 'too-few-frames' };
   // Camera motion: a phone on a tripod or a bag does not move, so check a few frames first and skip the
   // per-frame work if so. Otherwise follow the camera with a motion field (pans, shake, roll, zoom, and the
@@ -805,6 +977,16 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   // (measured lazily: only as far into the clip as the detector looks)
   const cam = trackCamera(frames, W, H, { moving: stab });
   const shaky = cam.moving;
+  // neighbour alignment for frame i (dir -1 = previous, +1 = next): i(p) ≈ gain * neighbour(p + shift), by the
+  // camera motion field when the camera moves; offAt(i): frame i's overall shift from frame 0 (centre of picture)
+  const nbr = (i, dir) => ({ dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i + dir]), ...(cam.moving ? { field: cam.toNeighbour(i, dir) } : {}) });
+  const offAt = (i) => { if (!cam.moving || !i) return { dx: 0, dy: 0 }; const q = cam.fromRef(i, W / 2, H / 2); return { dx: q[0] - W / 2, dy: q[1] - H / 2 }; };
+  // grainy footage (dusk, indoor nets, a cheap sensor): a small [1 2 1] blur cuts the noise ~2x while a ball,
+  // a few pixels across, keeps most of its contrast. Noise is measured on aligned frames so hand shake over
+  // textured grass does not read as grain. The caller's frames are left untouched.
+  const noise = frameNoise(frames, W, H, nbr);
+  const denoised = o.denoise ?? noise > 3.2;
+  if (denoised) { const tmp = new Uint16Array(W * H); frames = frames.map((f) => ({ t: f.t, g: blur121(f.g, W, H, tmp) })); }
   const from = o.from ?? 1;
   const imp = o.impactIndex != null ? { index: keep.indexOf(o.impactIndex) >= 0 ? keep.indexOf(o.impactIndex) : o.impactIndex } : findImpact(frames, W, H, ball, r, from, cam);
   if (!imp) return { error: 'no-impact' };
@@ -812,6 +994,9 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   // the next few frames as the impact too and keep whichever gives the most convincing ball flight.
   const iA = imp.index, tries = o.impactIndex != null ? 1 : 4;
   const maxFrames = Math.min(frames.length - iA, (o.maxFrames ?? 90) + tries - 1);
+
+  // what each part of the picture does on its own before the ball moves (see candidates' noiseMap)
+  const nmap = o.noiseMap === false ? null : noiseMap(frames, W, H, from, iA, nbr, offAt, ball, r);
   const candsAll = [], timesAll = [];
   for (let k = 0; k < maxFrames; k++) {
     const i = iA + k;
@@ -823,8 +1008,8 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
       if (i + 1 < frames.length) next = { dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i + 1]), field: cam.toNeighbour(i, 1) };
     }
     candsAll.push(candidates(frames, i, W, H, {
-      threshold: o.threshold, prev, next,
-      maxArea: o.maxArea ?? Math.max(400, r * r * 60), mergeGap: Math.max(4, Math.round(r * 2.5)),
+      threshold: o.threshold, prev, next, noiseMap: nmap, nmOff: offAt(i),
+      maxArea: o.maxArea ?? Math.max(400, r * r * 60), mergeGap: Math.max(4, Math.round(r * 2.5)), clutterN: o.clutterN,
     }));
   }
   const view = o.view || 'dtl', hand = o.hand || 'R';
@@ -849,19 +1034,22 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
     if (!gone(ij) && (j < tries - 1 || best)) continue;
     // rest spot in shake-free coords (restAt stops following at iA-1, so convert from that frame's pixels)
     const ballS = cam.toRef(imp.pos ? Math.min(ij - 1, iA - 1) : ij - 1, ...restAt(ij - 1));
-    const res = linkTrack(stAll.slice(j), timesAll.slice(j), ballS, tS, { dirOk, minStart: Math.max(4, r * 1.2), maxStart: 0.4 * Math.max(W, H), ballR: r, W, H, withScore: true });
+    const res = linkTrack(stAll.slice(j), timesAll.slice(j), ballS, tS, { dirOk, minStart: Math.max(4, r * 1.2), maxStart: 0.4 * Math.max(W, H), ballR: r, W, H, withScore: true, maxCoast: o.maxCoast, beamW: o.beamW });
     if (res.pts.length && (!best || res.score > best.score + 0.5)) best = { ...res, j };
   }
   const j = best ? best.j : 0, i0 = iA + j, tStill = frames[i0 - 1].t;
-  const pts = best ? best.pts : [], cands = candsAll.slice(j), times = timesAll.slice(j);
-  // u,v: shake-free (first frame) pixels, for the launch fit; x,y: where the ball is in that frame's own picture
-  const obs = pts.map((p) => { const q = cam.fromRef(i0 + p.k, p.x, p.y); return { t: times[p.k] - tStill, u: p.x, v: p.y, x: q[0], y: q[1], frame: keep[i0 + p.k] }; });
+  let pts = best ? best.pts : [];
+  const cands = candsAll.slice(j), times = timesAll.slice(j);
+  if (o.fill !== false) pts = fillGaps(frames, W, H, pts, i0, times, cam, nbr, maxFrames - j, pts.length >= 5);
+  // u,v: shake-free (first frame) pixels, for the launch fit; x,y: where the ball is in that frame's own picture;
+  // filled: found by the second look (fillGaps), not by the frame-wide search
+  const obs = pts.map((p) => { const q = cam.fromRef(i0 + p.k, p.x, p.y); return { t: times[p.k] - tStill, u: p.x, v: p.y, x: q[0], y: q[1], frame: keep[i0 + p.k], ...(p.filled ? { filled: true } : {}) }; });
   // convert between a frame's own pixels and the shake-free ones, by index into the frames passed in
   // (a dropped duplicate uses the kept frame it repeats)
   const kept = (f) => { let lo = 0, hi = keep.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (keep[m] <= f) lo = m; else hi = m - 1; } return lo; };
   return {
     impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]),
-    quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length },
+    quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length, noise, denoised },
     toRef: (f, x, y) => cam.toRef(kept(f), x, y), fromRef: (f, u, v) => cam.fromRef(kept(f), u, v),
   };
 }
