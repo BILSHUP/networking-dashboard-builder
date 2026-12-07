@@ -16,7 +16,9 @@ import { landingFromTap, landingPixel, makeLabel, pruneThumbs, describeCor, labe
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null, land: null, landMode: false, lab: null, prior: null, path: null, tau: Infinity, statsA: 1, edit: false, play: null };
 const TRACER_COLORS = ['#ff2d2d', '#ffd60a', '#1ea7ff', '#39ff7a', '#ff4fd8', '#ffffff'];
 const freshLab = () => ({ carry: '', total: '', off: '', side: null, how: S.settings.lastHow || 'eye', tried: false });
-const AXIS_FOR = { slice: 14, fade: 5, straight: 0, draw: -5, hook: -14, push: 0, pull: 0 };
+// Spin-axis tilt behind each shape tag. Scaled by 0.8 when AERO was recalibrated on radar shots (the new lift curves
+// the ball ~1.2x more per degree of tilt on average), so a "fade" or "slice" tag still curves about as much as before.
+const AXIS_FOR = { slice: 11, fade: 4, straight: 0, draw: -4, hook: -11, push: 0, pull: 0 };
 const view = () => $('#view-track');
 const set = (step, msg) => { const prev = T.step; T.step = step; if (msg != null) T.msg = msg; draw(); controls(); extras(prev); };
 
@@ -174,10 +176,11 @@ async function analyze() {
 
 function refit(opt = {}) {
   const s = S.settings, club = clubById(S.lastClubId);
-  T.cam = makeCamera({ view: s.view, hand: s.hand, f: focal(), W: T.W, H: T.H, dist: s.camDist, height: s.camHeight, ball: T.ball, target: T.target });
+  const setup = { view: s.view, hand: s.hand, f: focal(), W: T.W, H: T.H, dist: s.camDist, height: s.camHeight, ball: T.ball, target: T.target };
   T.z0 = club.type === 'driver' ? 0.04 : 0;
   T.prior = priorFor(club);
-  T.fit = fitLaunch(T.obs, T.cam, T.prior, { view: s.view, frameGap: T.det.frameGap, z0: T.z0 });
+  T.fit = fitLaunch(T.obs, makeCamera(setup), T.prior, { view: s.view, frameGap: T.det.frameGap, z0: T.z0, camSetup: setup });
+  T.cam = T.fit.cam || makeCamera(setup); // distance/height refined by the fit, so the tracer sits on the tracked ball
   const L = T.fit.launch, m = T.fit.measured;
   T.tags = { contact: classifyContact(L, club, S, m), shape: m.hla ? classifyShape(L.hla, 0, 100, s.hand) : 'straight', swing: 'full' };
   compute(); T.edit = !!opt.keepEdit; set('review', '');
@@ -194,8 +197,10 @@ function compute() {
   const p = curPos(), h = curHole();
   const env = envFor(p && h?.pin ? bearing(p, h.pin) : null) || {};
   const L = launchWithTags();
-  T.res = { L, sim: simulate(L, env), env, pred: predict(S, clubById(S.lastClubId), L, env) };
-  T.path = projectFlight(T.cam, L, T.z0);
+  // the tracer follows the pure fit so it sits on the tracked ball; distances use the prior-blended launch
+  const Lt = T.fit.track ? { ...L, ballSpeed: T.fit.track.ballSpeed, vla: T.fit.track.vla, spin: T.fit.track.spin } : L;
+  T.res = { L, Lt, sim: simulate(L, env), env, pred: predict(S, clubById(S.lastClubId), L, env) };
+  T.path = projectFlight(T.cam, Lt, T.z0);
   results();
 }
 

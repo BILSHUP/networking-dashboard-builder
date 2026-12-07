@@ -5,10 +5,15 @@
 export const MPH = 0.44704, YD = 0.9144, RPM = Math.PI / 30, DEG = Math.PI / 180;
 const BALL_M = 0.04593, BALL_R = 0.021335, AREA = Math.PI * BALL_R * BALL_R, G = 9.80665;
 
-// Aerodynamic coefficients vs spin ratio S = r*omega/v. Linear-drag / saturating-lift form,
-// constants tuned so the model reproduces TrackMan PGA Tour average carry + apex for every club
-// (see golf-tests/physics.test.mjs).
-export const AERO = { cd0: 0.12, cd1: 0.03, cdv: 0.4, cl1: 1.446, cl2: -1.325, clMax: 0.294, spinDecay: 24 };
+// Aerodynamic coefficients vs spin ratio S = r*omega/v. Linear-drag / saturating-lift form.
+// Calibrated by golf-tests/calibrate-aero.mjs on real radar-tracked range shots (Inrange data set): fit the first
+// ~60 m of each track, predict carry/apex/hang time, with the TrackMan PGA Tour averages as a constraint.
+// Held-out range days (178 shots): carry error from the true launch 6.4 m mean (old constants: 8.9 m); fitted
+// from the first 60 m of track 5.1 m. Re-running the calibration on the per-day split moved the held-out error by
+// < 0.1 m, so these constants are kept. vc sits at the search limit: the "drag falls with speed" term acts as a
+// plain linear slope over golf speeds.
+// cl0 is an intercept for the spin range real shots use (S > ~0.03), not a claim about a spinless ball.
+export const AERO = { cd0: 0.1239, cd1: 0.2311, cdv: 0.168, vc: 119.13, cl0: 0.1341, cl1: 0.5408, cl2: -0.2512, clMax: 0.4396, spinDecay: 15 };
 
 export function airDensity(tempC = 15, pressureHpa = 1013.25, humidity = 0.5) {
   const T = tempC + 273.15;
@@ -48,8 +53,9 @@ export function simulate(s, env = {}, opt = {}) {
     const v = Math.hypot(rx, ry, rz) || 1e-9;
     const S = (BALL_R * w) / v;
     // drag falls with speed (Reynolds-number effect of the dimples)
-    const cd = aero.cd0 + aero.cd1 * S + aero.cdv * Math.max(0, 1 - v / 75);
-    const cl = Math.min(aero.clMax, Math.max(0, aero.cl1 * S + aero.cl2 * S * S));
+    const cd = aero.cd0 + aero.cd1 * S + aero.cdv * Math.max(0, 1 - v / (aero.vc ?? 75));
+    // cl0 is an intercept for the spin range real shots use; ramp it in below S = 0.03 so a spinless ball gets no lift
+    const cl = Math.min(aero.clMax, Math.max(0, (aero.cl0 ?? 0) * Math.min(1, S / 0.03) + aero.cl1 * S + aero.cl2 * S * S));
     // lift direction = unit(axis x vrel)
     let lx = ay * rz - az * ry, ly = az * rx - ax * rz, lz = ax * ry - ay * rx;
     const ln = Math.hypot(lx, ly, lz) || 1e-9;

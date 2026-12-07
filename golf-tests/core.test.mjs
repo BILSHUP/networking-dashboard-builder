@@ -139,3 +139,31 @@ test('detector + fit, face-on at 120 fps', () => {
   assert.ok(Math.abs(r.launch.vla - truth.vla) < 2, 'vla ' + r.launch.vla);
   assert.ok(Math.abs(r.launch.ballSpeed - truth.ballSpeed) / truth.ballSpeed < 0.1, 'speed ' + r.launch.ballSpeed);
 });
+
+test('a camera set up 12 % further away than typed in: fitting distance/height leans on the club prior', () => {
+  const setup = { view: 'faceon', hand: 'R', f, W, H, dist: 5, height: 0.9, ball: [200, 470] };
+  const truth = { ballSpeed: 44, vla: 22, hla: 0, spin: 6000, spinAxis: 0 };
+  const real = makeCamera({ ...setup, dist: 5.6 });
+  const obs = synthObs(real, truth, 120, 0.3, 12);
+  const prior = { ...typicalLaunch(club7, 0.74), ballSpeed: 44 * 1.03 };
+  const plain = fitLaunch(obs, makeCamera(setup), prior, { view: 'faceon', frameGap: 1 / 120 });
+  const refined = fitLaunch(obs, makeCamera(setup), prior, { view: 'faceon', frameGap: 1 / 120, camSetup: setup });
+  const err = (r) => Math.abs(r.track.ballSpeed - truth.ballSpeed); // the pure fit, before blending with the prior
+  assert.ok(err(plain) > 3, 'plain fit inherits the scale error: ' + plain.track.ballSpeed);
+  // a 12 % setup error is 2 sigma for the camera prior and the speed prior is 10 %: the fit should move about a
+  // quarter of the way back (Bayes), not all the way
+  assert.ok(err(refined) < err(plain) - 1, `refined ${refined.track.ballSpeed} vs plain ${plain.track.ballSpeed}`);
+  assert.ok(refined.cam && refined.rms < 6, 'refined camera still reprojects the track: ' + refined.rms);
+});
+
+test('blending with the club prior: a typical shot is pulled toward the club, a topped one is not', () => {
+  const cam = makeCamera({ view: 'faceon', hand: 'R', f, W, H, dist: 5, height: 0.9, ball: [200, 470] });
+  const prior = typicalLaunch(club7, 0.74);
+  for (const [k, pulled] of [[1.08, true], [0.6, false]]) {
+    const truth = { ballSpeed: prior.ballSpeed * k, vla: 20, hla: 0, spin: 6000, spinAxis: 0 };
+    const r = fitLaunch(synthObs(cam, truth, 120, 0.3, 12), cam, prior, { view: 'faceon', frameGap: 1 / 120 });
+    const moved = Math.abs(r.launch.ballSpeed - r.track.ballSpeed);
+    if (pulled) assert.ok(moved > 0.5, 'typical shot blended: ' + moved);
+    else assert.ok(moved < 0.05 && Math.abs(r.launch.ballSpeed - truth.ballSpeed) / truth.ballSpeed < 0.05, 'topped shot keeps the track: ' + r.launch.ballSpeed);
+  }
+});
