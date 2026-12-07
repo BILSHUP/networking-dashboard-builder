@@ -290,3 +290,125 @@ export function renderTrack() { build(); header(); draw(); controls(); extras();
 on('change', () => { if (T.built && !view().hidden) { header(); renderSessionCard($('#tsess', view())); } });
 // test hook: lets automated tests push synthetic frames through the real UI pipeline
 window.__caddie = { T, inject(frames, W, H, ball, target) { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; return analyze(); } };
+
+// ---- analysis runner: errors + cancel ------------------------------------------
+function startAnalyze() { T.abort = false; set('busy', 'Analysing…'); setTimeout(runAnalyze, 30); }
+function runAnalyze() {
+  if (T.abort || T.step !== 'busy') { T.abort = false; return; } // cancelled while queued
+  const fail = (e) => {
+    console.error(e); toast('Analysis failed: ' + (e?.message || e)); cueFor('error');
+    T.det = null; T.obs = []; T.res = null;
+    if (T.src === 'live') T.frames = null;
+    set(T.src === 'live' && !T.cap ? 'idle' : 'mark', '');
+  };
+  try { analyze().catch(fail); } catch (e) { fail(e); }
+}
+function cancelBusy() {
+  T.abort = true;
+  if (T.extracting) return T.ac?.abort(); // extract() stops reading and returns to scrubbing
+  T.run = (T.run || 0) + 1; // a running analysis sees a newer run and drops its result
+  if (T.src === 'live') T.frames = null;
+  set(T.src === 'live' && !T.cap ? 'idle' : 'mark', 'Cancelled');
+}
+
+/** Leave the Track tab: stop the camera and any replay so nothing keeps running in the background. */
+export function leaveTrack() {
+  stopReplay();
+  if (T.cap) stopCam();
+}
+
+// ---- status bar + cues ---------------------------------------------------------
+function cueFor(kind) { const c = S.settings.cues || 'both'; if (c !== 'off') playCue(kind, { sound: c !== 'vib', haptic: c !== 'sound' }); }
+function extras(prev) {
+  const v = view(); if (!v || !T.built) return;
+  const step = T.step;
+  if (prev !== step) {
+    if (step === 'armed') cueFor('armed');
+    else if (step === 'rec') cueFor('captured');
+    else if (step === 'review' && prev === 'busy' && T.res) cueFor('done');
+    if (step !== 'review') stopReplay();
+  }
+  const bar = $('#tstatus', v);
+  const st = { armed: ['armed', 'Armed — swing when ready'], rec: ['rec', 'Recording…'], busy: ['busy', T.msg || 'Working…'] }[step];
+  bar.hidden = !st;
+  if (st) {
+    bar.className = 'statusbar ' + st[0];
+    bar.innerHTML = `<span class="pulse" aria-hidden="true"></span><b class="grow">${esc(st[1])}</b>${step === 'busy' ? '<button class="btn sm" id="tcancel">Cancel</button>' : ''}`;
+    const c = $('#tcancel', bar); if (c) c.onclick = cancelBusy;
+  }
+  replayBar();
+}
+
+// ---- tracer replay + share ----------------------------------------------------
+let RP = null; // running replay controller
+function stopReplay() { RP?.stop(); RP = null; }
+const canReplay = () => T.step === 'review' && T.res && T.cam && T.frames?.length && T.det;
+function replayBar() {
+  const el = $('#tx', view()); if (!el) return;
+  el.hidden = !canReplay();
+  if (el.hidden) return (el.innerHTML = '');
+  const rec = typeof MediaRecorder !== 'undefined' && !!$('#ov', view()).captureStream;
+  el.innerHTML = `<button class="btn pri" id="rplay">${RP ? '■ Stop' : '▶ Replay'}</button><button class="btn" id="rshare">Share image</button>${rec ? '<button class="btn" id="rrec">Save video</button>' : ''}`;
+  $('#rplay', el).onclick = () => (RP ? (stopReplay(), draw(), replayBar()) : replay());
+  $('#rshare', el).onclick = shareImage;
+  const r = $('#rrec', el); if (r) r.onclick = shareVideo;
+}
+function replayOpts() {
+  const { pts, sim } = timedPath(T.cam, T.res.L, T.z0);
+  const imp = T.det.impact ?? 1, i0 = Math.max(0, imp - 4), idx = [];
+  for (let i = i0; i < T.frames.length; i++) idx.push(i);
+  const t0 = T.fit?.t0 ?? 0, ft = idx.map((i) => T.frames[i].t - T.det.tStill - t0);
+  const video = $('#stage video', view()), colour = T.src === 'file' && video.src && T.vmap && video.readyState >= 1;
+  const club = clubById(S.lastClubId), res = T.res.sim;
+  const paint = async (j, g) => {
+    const fr = T.frames[idx[j]];
+    if (colour) {
+      const t = T.vmap.tStart + fr.t * T.vmap.slowmo;
+      if (Math.abs(video.currentTime - t) > 1e-3) await new Promise((r) => { const ok = () => { video.removeEventListener('seeked', ok); r(); }; video.addEventListener('seeked', ok); video.currentTime = t; setTimeout(ok, 800); });
+      g.drawImage(video, 0, 0, T.W, T.H);
+    } else {
+      const img = g.createImageData(T.W, T.H), d = img.data;
+      for (let i = 0, j4 = 0; i < fr.g.length; i++, j4 += 4) { d[j4] = d[j4 + 1] = d[j4 + 2] = fr.g[i]; d[j4 + 3] = 255; }
+      g.putImageData(img, 0, 0);
+    }
+  };
+  return { canvas: $('#ov', view()), ft, hang: res.hang, pts, paint, label: [`${club?.name ? club.name + ' · ' : ''}${fd(res.carry)} carry`, `${fd(res.total)} total · ${fspeed(T.res.L.ballSpeed)} · ${T.res.L.vla.toFixed(1)}° launch`], sim };
+}
+function replay() {
+  if (!canReplay()) return null;
+  stopReplay();
+  $('.big', view()).textContent = '';
+  const ctl = playReplay(replayOpts());
+  RP = ctl; replayBar();
+  ctl.done.then(() => { if (RP === ctl) { RP = null; replayBar(); } });
+  return ctl;
+}
+async function shareImage() {
+  if (!canReplay()) return;
+  stopReplay();
+  const o = replayOpts(); await drawFinal(o);
+  const blob = await canvasBlob(o.canvas);
+  if (!blob) return toast('Could not create the image');
+  shareSheet(prepareShare(blob, `caddie-cam-${Date.now()}.png`), 'image');
+}
+async function shareVideo() {
+  if (!canReplay() || RP) return;
+  const c = $('#ov', view()); toast('Recording replay…', 4000);
+  const blob = await recordCanvas(c, () => replay()?.done);
+  if (!blob || !blob.size) return toast('Video recording is not supported in this browser');
+  shareSheet(prepareShare(blob, `caddie-cam-${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`), 'video');
+}
+/** The file is ready: preview it, and let a fresh tap open the share sheet (or save it). */
+function shareSheet(p, kind) {
+  const url = URL.createObjectURL(p.blob);
+  const media = kind === 'video' ? `<video src="${url}" controls playsinline muted loop autoplay class="sharepv"></video>` : `<img src="${url}" alt="Shot tracer image" class="sharepv">`;
+  const el = sheet(`<h2>Share ${kind}</h2>${media}
+    <div class="row" style="margin-top:10px">${p.canShare ? '<button class="btn pri grow" id="shnow">Share…</button>' : ''}<button class="btn ${p.canShare ? '' : 'pri '}grow" id="shsave">Save to device</button></div>
+    ${p.canShare ? '' : '<p class="mut small" style="margin-top:6px">This browser can\'t share files directly — save it, then share from your photos or files.</p>'}`, { onClose: () => setTimeout(() => URL.revokeObjectURL(url), 1000) });
+  const sn = $('#shnow', el);
+  if (sn) sn.onclick = () => { shareNow(p).then((r) => { if (r === 'shared') el.close(); else if (r === 'error') toast('Sharing failed — try Save to device'); }); };
+  $('#shsave', el).onclick = () => { downloadBlob(p.blob, p.name); toast(kind === 'video' ? 'Video saved' : 'Image saved'); el.close(); };
+  (sn || $('#shsave', el)).focus();
+}
+// test hook extras: drive the capture state machine (status bar, cues) without a camera
+Object.assign(window.__caddie, { set, replay, leaveTrack });
