@@ -26,17 +26,34 @@ export function toast(msg, ms = 2600) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-/** Bottom sheet / modal. Returns the sheet element; call .close() to dismiss. */
+/** Bottom sheet / modal. Returns the sheet element; call .close() to dismiss. Escape closes; focus moves in and back. */
 export function sheet(html, { onClose } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
-  wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" aria-label="Close">✕</button>${html}</div>`;
-  const el = wrap.firstElementChild;
-  el.close = () => { wrap.remove(); onClose?.(); };
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" tabindex="-1"><button class="sheet-x" aria-label="Close">✕</button>${html}</div>`;
+  const el = wrap.firstElementChild, back = document.activeElement;
+  const h = el.querySelector('h2'); if (h) { h.id ||= 'sh' + uid(); el.setAttribute('aria-labelledby', h.id); }
+  const key = (e) => { if (e.key === 'Escape' && wrap.isConnected && wrap === [...document.querySelectorAll('.sheet-wrap')].pop()) { e.stopPropagation(); el.close(); } };
+  el.close = () => {
+    if (!wrap.isConnected) return;
+    wrap.remove(); document.removeEventListener('keydown', key, true); onClose?.();
+    if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+  };
   wrap.addEventListener('click', (e) => { if (e.target === wrap) el.close(); });
   $('.sheet-x', el).onclick = el.close;
+  document.addEventListener('keydown', key, true);
   document.body.appendChild(wrap);
+  el.focus({ preventScroll: true }); // the dialog itself, so screen readers start at the top and no keyboard pops up
   return el;
+}
+
+/** Dark (default) or 'sun' — a high-contrast light theme for bright daylight. */
+export function applyTheme(t = S.settings.theme) {
+  S.settings.theme = t === 'sun' ? 'sun' : 'dark';
+  document.body.classList.toggle('sun', S.settings.theme === 'sun');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', S.settings.theme === 'sun' ? '#ffffff' : '#0d1f17');
+  const b = document.getElementById('theme');
+  if (b) { b.setAttribute('aria-pressed', String(S.settings.theme === 'sun')); b.title = S.settings.theme === 'sun' ? 'Switch to dark theme' : 'Switch to sunlight theme'; }
 }
 
 // ---- units ------------------------------------------------------------------

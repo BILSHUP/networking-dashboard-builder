@@ -1,21 +1,25 @@
 // App shell: tab navigation, conditions chip, boot.
-import { S, $, $$, on, live, round, curPos, startGps, refreshWeather, sheet, fspeed, metric } from './core.js';
+import { S, $, $$, on, live, round, curPos, startGps, refreshWeather, sheet, fspeed, metric, persist, applyTheme } from './core.js';
 import { airDensity } from './physics.js';
 import { renderPlay } from './ui-play.js';
-import { renderTrack } from './ui-track.js';
+import { renderTrack, leaveTrack } from './ui-track.js';
 import { renderBag, renderInsights, renderSettings } from './ui-bag.js';
 
 const RENDER = { play: renderPlay, track: renderTrack, bag: renderBag, insights: renderInsights, settings: renderSettings };
-let tab = 'play';
+let tab = 'play', stale = false;
 function show(t) {
-  tab = t;
+  if (tab === 'track' && t !== 'track') leaveTrack(); // don't leave the camera (and battery) running in the background
+  tab = t; stale = false;
   for (const k of Object.keys(RENDER)) $('#view-' + k).hidden = k !== t;
-  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  $$('#tabs button').forEach((b) => { const cur = b.dataset.tab === t; b.classList.toggle('on', cur); if (cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   RENDER[t]();
 }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
 on('goto', show);
-on('change', () => { if (tab !== 'track') RENDER[tab](); });
+// Re-rendering replaces the view's DOM, which would wipe a half-typed number: wait until the field is left.
+const typing = () => { const a = document.activeElement; return !!a && $('#view-' + tab).contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|number|search|email|tel|url|)$/.test(a.type))); };
+on('change', () => { if (tab === 'track') return; if (typing()) { stale = true; return; } RENDER[tab](); });
+document.addEventListener('focusout', () => setTimeout(() => { if (stale && tab !== 'track' && !typing() && !document.querySelector('.sheet-wrap')) { stale = false; RENDER[tab](); } }, 250));
 
 const compass = (d) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(d / 45) % 8];
 function wxChip() {
@@ -36,6 +40,14 @@ $('#wx').onclick = async () => {
     <div class="metric"><b>${Math.round(w.elevation ?? 0)} m</b><span>elevation</span></div></div>
     <p class="mut small" style="margin-top:8px">Air density ${rho.toFixed(3)} kg/m³ — the ball flies about ${Math.abs(Math.round((1.225 / rho - 1) * 45))}% ${rho < 1.225 ? 'further' : 'shorter'} than at sea level on a mild day. Wind is applied relative to each shot's aim line.</p>`);
 };
+
+applyTheme();
+$('#theme').onclick = () => { applyTheme(S.settings.theme === 'sun' ? 'dark' : 'sun'); persist(); if (tab === 'settings') RENDER[tab](); };
+
+// Offline app shell (golf/sw.js, scoped to /golf/ so it never clashes with the site's root worker).
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  addEventListener('load', () => navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { scope: new URL('../', import.meta.url).pathname }).catch((e) => console.warn('sw', e)));
+}
 
 if (S.settings.useGps && round()) startGps();
 show('play');

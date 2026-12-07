@@ -1,5 +1,5 @@
 // Bag (club distances + consistency), Coach (tips, caddie, learning status) and Setup screens.
-import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, live, clubById, round, curHole, curPos, envFor, fd, fdn, du, toU, fromU, fside, dist, bearing, startGps, stopGps } from './core.js';
+import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, live, applyTheme, clubById, round, curHole, curPos, envFor, fd, fdn, du, toU, fromU, fside, dist, bearing, startGps, stopGps } from './core.js';
 import { clubStats, expected, recommend, corrections, accuracy, strength } from './learn.js';
 import { insights } from './tips.js';
 import { shotSheet } from './ui-play.js';
@@ -22,7 +22,7 @@ export function renderBag() {
   $('#addc', v).onclick = () => { const c = { id: 'c' + uid(), name: 'New club', type: 'iron', loft: 30, enabled: true }; S.clubs.push(c); changed(); clubSheet(c); };
 }
 
-function scatter(c, st) {
+export function scatter(c, st) {
   const w = (c.width = c.clientWidth * 2), h = (c.height = 360), g = c.getContext('2d');
   const pts = st.points; if (!pts.length) return;
   const maxD = Math.max(...pts.map((p) => p.total), 40) * 1.1, minD = Math.max(0, Math.min(...pts.map((p) => p.total)) * 0.8);
@@ -46,7 +46,7 @@ function clubSheet(c) {
       <div class="metric"><b>${st.n >= 3 ? fside(st.latMean).replace(' ' + du(), '') : '–'}</b><span>average miss</span></div>
       <div class="metric"><b>${st.n ? Math.round(st.missLeft * 100) + ' / ' + Math.round(st.missRight * 100) + '%' : '–'}</b><span>miss left / right</span></div>
     </div>
-    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
+    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px" role="img" aria-label="Dispersion plot of ${esc(c.name)} shots, left/right against distance"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
     ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(s.actual?.total ?? s.predicted?.total)}${s.actual ? '' : '?'}</b></div>`).join('')}</div>` : ''}
     <h3 style="margin-top:14px">Club details</h3>
     <div class="grid3"><label class="f"><span>Name</span><input type="text" id="cn" value="${esc(c.name)}" maxlength="14"></label>
@@ -102,6 +102,9 @@ export function renderSettings() {
     <label class="f"><span>You play</span>${sel('hand', [['R', 'Right-handed'], ['L', 'Left-handed']], s.hand)}</label></div>
     <label class="f"><span>Starting point for distances (the app replaces this with your real numbers as you log shots)</span>${sel('skill', [['beginner', 'Newer golfer — 7 iron ≈ 105 yd, driver ≈ 170'], ['average', 'Average golfer — 7 iron ≈ 138 yd, driver ≈ 213'], ['good', 'Low handicap — 7 iron ≈ 155 yd, driver ≈ 240'], ['elite', 'Elite / tour — 7 iron ≈ 177 yd, driver ≈ 280']], s.skill)}</label>
     <label class="f"><span>GPS</span>${sel('useGps', [['1', 'On — use my location on the course'], ['0', 'Off — I will place myself on the map']], s.useGps ? 1 : 0)}</label></div>
+  <div class="card"><h2>Display &amp; alerts</h2><div class="grid2">
+    <label class="f" style="grid-column:1/-1"><span>Theme</span>${sel('theme', [['dark', 'Dark'], ['sun', 'Sunlight (high contrast)']], s.theme || 'dark')}</label>
+    <label class="f"><span>Capture alerts</span>${sel('cues', [['both', 'Sound + vibration'], ['vib', 'Vibration only'], ['sound', 'Sound only'], ['off', 'Off']], s.cues || 'both')}</label></div></div>
   <div class="card"><h2>Camera position</h2><p class="mut small">The tracker turns pixels into speeds and angles using where the phone is. Measure roughly — a pace is about 0.9 m.</p><div class="grid2">
     <label class="f"><span>Phone to ball (m)</span><input type="number" id="camDist" value="${s.camDist}" min="1" max="15" step="0.1"></label>
     <label class="f"><span>Lens height above ground (m)</span><input type="number" id="camHeight" value="${s.camHeight}" min="0.05" max="3" step="0.05"></label>
@@ -114,6 +117,7 @@ export function renderSettings() {
   bind('units', (x) => (s.units = x)); bind('hand', (x) => (s.hand = x)); bind('skill', (x) => (s.skill = x));
   bind('useGps', (x) => { s.useGps = x === '1'; if (s.useGps) startGps(); else stopGps(); });
   bind('camDist', (x) => (s.camDist = Math.min(15, Math.max(1, parseFloat(x) || 3)))); bind('camHeight', (x) => (s.camHeight = Math.min(3, Math.max(0.05, parseFloat(x) || 1))));
+  bind('theme', (x) => applyTheme(x)); bind('cues', (x) => (s.cues = x));
   bind('eqFocal', (x) => (s.eqFocal = +x)); bind('procLong', (x) => (s.procLong = +x));
   $('#exp', v).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `caddie-cam-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
   $('#imp', v).onclick = () => $('#impf', v).click();

@@ -1,5 +1,5 @@
 // Play tab: course lobby, GPS map, shot logging, scoring.
-import { S, $, $$, esc, toast, sheet, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
+import { S, $, $$, esc, toast, sheet, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, fspeed, toU, fromU, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
 import { recommend } from './learn.js';
 import { SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { greenDistances } from './course.js';
@@ -151,7 +151,7 @@ function renderRound() {
   const v = view(), r = round();
   if (mode !== 'round:' + r.id) {
     mode = 'round:' + r.id; v.classList.add('round'); fitted = null;
-    v.innerHTML = `<div class="holebar"></div><div style="flex:1;position:relative;display:flex;min-height:0" id="mapwrap"><button class="mapbtn" id="recenter" style="top:10px" title="Fit hole">⤢</button><button class="mapbtn" id="locate" style="top:58px" title="My location">📍</button></div><div class="playpanel"></div>`;
+    v.innerHTML = `<div class="holebar"></div><div style="flex:1;position:relative;display:flex;min-height:0" id="mapwrap"><button class="mapbtn" id="recenter" style="top:10px" title="Fit hole" aria-label="Fit hole">⤢</button><button class="mapbtn" id="locate" style="top:58px" title="My location" aria-label="My location"><span aria-hidden="true">📍</span></button></div><div class="playpanel"></div>`;
     ensureMap();
     $('#mapwrap', v).prepend(mapEl);
     $('#recenter', v).onclick = () => fitHole(true);
@@ -216,13 +216,13 @@ function updatePanel() {
   }
 }
 
-const chipset = (name, items, cur, label = (x) => x) => `<div class="chips wrap" data-set="${name}">${items.map((x) => `<button class="chip ${x === cur ? 'on' : ''}" data-v="${esc(x)}">${esc(label(x))}</button>`).join('')}</div>`;
+const chipset = (name, items, cur, label = (x) => x) => `<div class="chips wrap" data-set="${name}">${items.map((x) => `<button class="chip ${x === cur ? 'on' : ''}" aria-pressed="${x === cur}" data-v="${esc(x)}">${esc(label(x))}</button>`).join('')}</div>`;
 function wireChips(el, state) {
   $$('[data-set]', el).forEach((set) => set.addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const k = set.dataset.set, v = b.dataset.v;
     state[k] = state[k] === v && set.dataset.opt != null ? null : v;
-    $$('[data-v]', set).forEach((x) => x.classList.toggle('on', x.dataset.v === state[k]));
+    $$('[data-v]', set).forEach((x) => { x.classList.toggle('on', x.dataset.v === state[k]); x.setAttribute('aria-pressed', String(x.dataset.v === state[k])); });
   }));
 }
 export { chipset, wireChips };
@@ -251,20 +251,20 @@ export function shotSheet(s) {
       <div class="metric"><b>${s.actual ? fdn(s.actual.total) : '–'}</b><span>actual ${du()}</span></div>
       <div class="metric"><b>${s.actual ? fside(s.actual.lateral).replace(' ' + du(), '') : '–'}</b><span>offline</span></div>
     </div>
-    ${L0 ? `<p class="mut small">Camera: ${Math.round(L0.ballSpeed / 0.44704)} mph ball speed · ${L0.vla.toFixed(1)}° launch · ${Math.abs(L0.hla).toFixed(1)}° ${L0.hla >= 0 ? 'right' : 'left'}</p>` : ''}
+    ${L0 ? `<p class="mut small">Camera: ${fspeed(L0.ballSpeed)} ball speed · ${L0.vla.toFixed(1)}° launch · ${Math.abs(L0.hla).toFixed(1)}° ${L0.hla >= 0 ? 'right' : 'left'}</p>` : ''}
     <label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, s.shape)}</label>
     <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, s.contact, (x) => CONTACT_LABEL[x] || x)}</label>
     <div class="grid2"><label class="f"><span>Actual distance (${du()})</span><input type="number" id="ad" inputmode="numeric" value="${s.actual ? fdn(s.actual.total) : ''}" placeholder="e.g. 150"></label>
-    <label class="f"><span>Offline (${du()}, − left / + right)</span><input type="number" id="al" inputmode="numeric" value="${s.actual ? Math.round((s.actual.lateral || 0) / (du() === 'm' ? 1 : 0.9144)) : ''}" placeholder="0"></label></div>
+    <label class="f"><span>Offline (${du()}, − left / + right)</span><input type="number" id="al" inputmode="numeric" value="${s.actual ? Math.round(toU(s.actual.lateral || 0)) : ''}" placeholder="0"></label></div>
     <div class="row"><button class="btn pri grow" id="save">Save</button><button class="btn bad" id="del">Delete shot</button></div>`);
   const st = { shape: s.shape, contact: s.contact };
   wireChips(el, st);
   $('#save', el).onclick = () => {
     s.shape = st.shape; s.contact = st.contact;
-    const ad = parseFloat($('#ad', el).value), al = parseFloat($('#al', el).value) || 0, k = du() === 'm' ? 1 : 0.9144;
-    if (isFinite(ad) && (!s.actual || Math.round(s.actual.total / k) !== ad || Math.round((s.actual.lateral || 0) / k) !== al)) {
-      s.actual = { total: ad * k, lateral: al * k, src: 'typed' };
-      if (s.start && s.aim != null) Object.assign(s.actual, offset(s.start, s.aim, ad * k, al * k));
+    const ad = parseFloat($('#ad', el).value), al = parseFloat($('#al', el).value) || 0;
+    if (isFinite(ad) && (!s.actual || Math.round(toU(s.actual.total)) !== ad || Math.round(toU(s.actual.lateral || 0)) !== al)) {
+      s.actual = { total: fromU(ad), lateral: fromU(al), src: 'typed' };
+      if (s.start && s.aim != null) Object.assign(s.actual, offset(s.start, s.aim, fromU(ad), fromU(al)));
     }
     changed(); el.close();
   };
@@ -296,7 +296,7 @@ function scoreSheet() {
       changed(); draw();
     }));
     $('#done', el).onclick = el.close;
-    $('#nexth', el).onclick = () => { r.hole = (r.hole + 1) % r.holes.length; r.manualPos = null; fitted = null; changed(); el.close(); };
+    $('#nexth', el).onclick = () => { r.hole = (r.hole + 1) % r.holes.length; r.manualPos = null; measure = null; fitted = null; changed(); el.close(); };
   };
   draw();
 }
