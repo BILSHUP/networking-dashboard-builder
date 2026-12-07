@@ -85,6 +85,7 @@ export function predictLanding(track, o = {}) {
   if (o.sigma == null) {
     // Track noise is not known: estimate it (per axis) from the fit residual. The physics model itself misses a
     // clean radar track by ~0.12 m per checkpoint, and 5 fitted parameters soak up part of the noise.
+    // floor: median clean-track fit residual on the train days (0.36 / 0.23 / 0.12 m at 4 / 3 / 2 checkpoints).
     const n = track.length - 1, floor = 0.12 * Math.max(1, n - 1);
     const est = Math.sqrt((Math.max(0, fit.rms ** 2 - floor ** 2) * track.length) / Math.max(1, 3 * n - 5));
     // Over-stating the noise costs little; under-stating it lets noise pose as curve, so lean high.
