@@ -3,7 +3,7 @@ import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, 
 import { clubStats, expected, recommend, corrections, accuracy, strength } from './learn.js';
 import { insights } from './tips.js';
 import { shotSheet } from './ui-play.js';
-import { labelledShots, downloadLabelled, describeCor } from './calib.js';
+import { labelledShots, downloadLabelled, describeCor, isConfirmed, shownTotal } from './calib.js';
 
 // ---- Bag --------------------------------------------------------------------
 export function renderBag() {
@@ -48,7 +48,7 @@ function clubSheet(c) {
       <div class="metric"><b>${st.n ? Math.round(st.missLeft * 100) + ' / ' + Math.round(st.missRight * 100) + '%' : '–'}</b><span>miss left / right</span></div>
     </div>
     ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
-    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(s.actual?.total ?? s.predicted?.total)}${s.actual ? '' : '?'}</b></div>`).join('')}</div>` : ''}
+    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(shownTotal(s))}${isConfirmed(s) ? '' : '?'}</b></div>`).join('')}</div>` : ''}
     <h3 style="margin-top:14px">Club details</h3>
     <div class="grid3"><label class="f"><span>Name</span><input type="text" id="cn" value="${esc(c.name)}" maxlength="14"></label>
       <label class="f"><span>Loft °</span><input type="number" id="cl" value="${c.loft}" min="5" max="70" step="0.5"></label>
@@ -70,7 +70,7 @@ export function renderInsights() {
   const env = envFor(p && h?.pin ? bearing(p, h.pin) : null);
   const recs = recommend(S, d, env).slice(0, 3);
   const tips = insights(S), acc = accuracy(S), cor = corrections(S), str = strength(S);
-  const confirmed = S.shots.filter((s) => s.actual && !s.actual.excluded).length;
+  const confirmed = S.shots.filter((s) => isConfirmed(s) && !s.actual.excluded).length;
   const shapes = {}; for (const s of S.shots.slice(-60)) if (s.shape) shapes[s.shape] = (shapes[s.shape] || 0) + 1;
   const nSh = Object.values(shapes).reduce((a, b) => a + b, 0);
   v.innerHTML = `
@@ -88,7 +88,7 @@ export function renderInsights() {
       <div class="metric"><b>${acc.n >= 2 ? fdn(acc.mean) : '–'}</b><span>avg estimate error (${du()})</span></div>
     </div>
     ${acc.first != null && acc.n >= 6 ? `<p style="margin-top:8px">Estimate error: <b>${fd(acc.first)}</b> on your first confirmed shots → <b class="${acc.recent <= acc.first ? 'under' : 'over'}">${fd(acc.recent)}</b> on the most recent.</p>` : ''}
-    <p class="mut small" style="margin-top:8px">${cor.n ? `Camera model correction from ${cor.n} confirmed camera shots: distance ×${cor.distRatio.toFixed(2)}, direction ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}°.` : 'No confirmed camera shots yet — confirm where tracked shots finish to calibrate the camera model.'} ${str.n ? `Your distances run ${Math.round(str.value * 100)}% of the baseline for your skill setting; this is applied to clubs you haven't hit yet.` : ''}</p></div>`;
+    <p class="mut small" style="margin-top:8px">${cor.off ? 'Adjustments from your marked shots are turned off (Setup → Calibration).' : cor.n ? `Camera model correction from ${cor.n} confirmed camera shots: distance ×${cor.distRatio.toFixed(2)}, direction ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}°.` : 'No confirmed camera shots yet — confirm where tracked shots finish to calibrate the camera model.'} ${str.n ? `Your distances run ${Math.round(str.value * 100)}% of the baseline for your skill setting; this is applied to clubs you haven't hit yet.` : ''}</p></div>`;
   $('#cdist', v).onchange = (e) => { const x = parseFloat(e.target.value); if (x > 0) { caddieDist = fromU(x); renderInsights(); } };
   const up = $('#usepin', v); if (up) up.onclick = () => { caddieDist = null; renderInsights(); };
 }
@@ -103,17 +103,17 @@ function calibCard() {
     <p class="mut small">After tracking a shot, tell the app where it really landed (Track → <i>Where did it really land?</i>). ${cam.length} tracked shot${cam.length === 1 ? '' : 's'} marked so far${s.corrSince ? `, ${since} since you started again` : ''}.</p>
     <label class="f"><span>Use my marked shots to adjust estimates</span><select id="useCor"><option value="1" ${s.useCorrections !== false ? 'selected' : ''}>On</option><option value="0" ${s.useCorrections === false ? 'selected' : ''}>Off — show what the camera measured</option></select></label>
     ${s.useCorrections !== false && cor.n ? `<p class="small">Overall, your ball ${d.dist}; direction ${d.dir}. Each club also learns its own.</p>` : ''}
-    <div class="row wrap" style="margin-top:6px"><button class="btn" id="lblj" ${all.length ? '' : 'disabled'}>Share my marked shots</button><button class="btn" id="lblc" ${all.length ? '' : 'disabled'}>Open in a spreadsheet (CSV)</button></div>
-    ${rounds.length ? `<div class="row" style="margin-top:8px"><select id="lblr" class="grow">${rounds.map((r) => `<option value="${esc(r.id)}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select><button class="btn" id="lblrgo">Export round</button></div>` : ''}
+    <div class="row wrap" style="margin-top:6px"><button class="btn" id="lblc" ${all.length ? '' : 'disabled'}>Save as spreadsheet (CSV)</button><button class="btn" id="lblj" ${all.length ? '' : 'disabled'}>Full data for re-testing (JSON)</button></div>
+    ${rounds.length ? `<div class="row" style="margin-top:8px"><select id="lblr" class="grow">${rounds.map((r) => `<option value="${esc(r.id)}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select><button class="btn" id="lblrgo">Export round (CSV)</button></div>` : ''}
     <p class="mut small" style="margin-top:8px">Includes a small picture and the camera info for each shot (${all.length} in total), for checking the tracker's accuracy.</p>
-    ${cam.length ? '<button class="btn sm" id="corReset" style="background:none">Start the adjustments again…</button>' : ''}</div>`;
+    ${cam.length ? '<button class="btn link" id="corReset">Start the adjustments again…</button>' : ''}</div>`;
 }
 function wireCalib(v) {
-  const s = S.settings, ex = (opts) => { const n = downloadLabelled(S, opts); toast(n ? `Exported ${n} shot${n === 1 ? '' : 's'}` : 'No marked shots to export'); };
+  const s = S.settings, ex = async (opts) => { const n = await downloadLabelled(S, opts); toast(n ? `Exported ${n} shot${n === 1 ? '' : 's'}` : 'No marked shots to export'); };
   $('#useCor', v).onchange = (e) => { s.useCorrections = e.target.value === '1'; changed(); };
   const j = $('#lblj', v); if (j) j.onclick = () => ex({ format: 'json' });
   const c = $('#lblc', v); if (c) c.onclick = () => ex({ format: 'csv' });
-  const r = $('#lblrgo', v); if (r) r.onclick = () => ex({ roundId: $('#lblr', v).value, format: 'json' });
+  const r = $('#lblrgo', v); if (r) r.onclick = () => ex({ roundId: $('#lblr', v).value, format: 'csv' });
   const z = $('#corReset', v); if (z) z.onclick = () => { if (!confirm('Start the adjustments again from now? Your marked shots stay saved and still count for club distances and export.')) return; s.corrSince = Date.now(); changed(); toast('Adjustments start again from your next marked shot'); };
 }
 

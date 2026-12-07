@@ -67,7 +67,7 @@ test('corrections learn from marked shots, honour the switch and the reset', () 
   s.settings.useCorrections = false;
   const off = predict(s, c, typicalLaunch(c, 0.82), null);
   assert.ok(Math.abs(off.total - off.raw.total) < 1e-6 && Math.abs(off.carry - off.raw.carry) < 1e-6);
-  s.settings.useCorrections = true; s.settings.corrSince = 1e9;
+  s.settings.useCorrections = true; s.settings.corrSince = Date.now() + 1e6;
   assert.equal(corrections(s, c.id).n, 0);
 });
 
@@ -143,4 +143,22 @@ test('review fixes: partial marks stay estimates, face-on does not train directi
   assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`), csv);
   assert.match(describeCor({ distRatio: 0.92, carryRatio: 1, angBias: -2 }).dist, /8% shorter/);
   assert.equal(describeCor({ distRatio: 1, carryRatio: 1, angBias: 0.2 }).dir, 'spot on');
+});
+
+test('review round 2: weighted median, partial marks in accuracy / pending, carry never past total', async () => {
+  const { accuracy } = await import('../public/golf/js/learn.js');
+  const { isConfirmed, shownTotal } = await import('../public/golf/js/calib.js');
+  const s = defaults(), c = s.clubs.find((x) => x.name === '7 Iron');
+  const mk = (i, ratio, how) => { const x = camShot(s, c, i); x.actual = makeLabel({ total: x.raw.total * ratio, raw: x.raw, how }); return x; };
+  s.shots.push(mk(1, 1.2, 'monitor'), mk(2, 1.0, 'eye'), mk(3, 1.0, 'eye'));
+  assert.ok(corrections(s).distRatio > 1.02, 'one monitor mark outweighs two eyeballed ones: ' + corrections(s).distRatio);
+  // a distance-only mark that nailed the distance is not an offline error
+  const t = defaults(), x = camShot(t, c, 1); x.predicted.lateral = 12; x.actual = makeLabel({ total: x.predicted.total, raw: x.raw }); t.shots.push(x);
+  assert.ok(accuracy(t).mean < 1e-6, 'accuracy ' + accuracy(t).mean);
+  const y = camShot(t, c, 2); y.actual = makeLabel({ raw: y.raw, tapAt: () => ({ angle: 2 }) });
+  assert.ok(!isConfirmed(y) && shownTotal(y) === y.predicted.total && isConfirmed(x));
+  const u = defaults(), d = u.clubs.find((q) => q.name === '7 Iron');
+  for (let i = 0; i < 6; i++) { const z = camShot(u, d, i); z.actual = makeLabel({ carry: z.raw.carry * 1.15, raw: z.raw, how: 'monitor' }); z.actual.totalFrom = 'typed'; z.actual.total = z.raw.total * 0.85; u.shots.push(z); }
+  const p = predict(u, d, typicalLaunch(d, 0.82), null);
+  assert.ok(p.carry <= Math.hypot(p.total, p.lateral) + 1e-9);
 });

@@ -4,7 +4,7 @@ import { airDensity, typicalLaunch, MPH, YD } from './physics.js';
 import { predict, strength, clubStats } from './learn.js';
 import { dist, bearing, offset, decompose } from './geo.js';
 import * as courseApi from './course.js';
-import { trustedLabel } from './calib.js';
+import { trustedLabel, isConfirmed } from './calib.js';
 
 export const S = load();
 export const persist = () => save(S);
@@ -172,6 +172,6 @@ export function addShot(o) {
   return shot;
 }
 export function deleteShot(id) { const i = S.shots.findIndex((s) => s.id === id); if (i >= 0) S.shots.splice(i, 1); changed(); }
-export const pendingShot = () => { const r = round(), h = curHole(r); if (!r || !h) return null; const l = holeShots(r, h.n).pop(); return l && !l.actual && l.predicted?.lat != null ? l : null; };
+export const pendingShot = () => { const r = round(), h = curHole(r); if (!r || !h) return null; const l = holeShots(r, h.n).pop(); return l && !isConfirmed(l) && l.predicted?.lat != null ? l : null; };
 
 export { courseApi, dist, bearing, offset, decompose };

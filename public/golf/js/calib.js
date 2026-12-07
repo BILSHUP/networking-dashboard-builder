@@ -52,13 +52,18 @@ export function makeLabel(o) {
   if (!distKnown && !dirKnown) return null;
   const lateral = tap ? T * Math.tan(tap.angle * DEG) : off ?? 0;
   return {
-    total: T, lateral, carry, src: 'calib', how: HOW.includes(o.how) ? o.how : 'eye',
+    total: T, lateral, carry, src: 'calib', at: Date.now(), how: HOW.includes(o.how) ? o.how : 'eye',
     distKnown, dirKnown, totalFrom: total != null ? 'typed' : carry != null ? 'carry' : 'estimate',
     ...(tap ? { tapAngle: +tap.angle.toFixed(3) } : {}),
   };
 }
 
 /** A calibration label from a launch monitor or rangefinder is better than walking up with GPS. */
+/** Is the shot's finishing distance confirmed (not just its direction)? */
+export const isConfirmed = (s) => !!s?.actual && s.actual.total != null && s.actual.distKnown !== false;
+/** Distance to show for a shot: the confirmed one, else the estimate. */
+export const shownTotal = (s) => (isConfirmed(s) ? s.actual.total : s.predicted?.total ?? s.actual?.total);
+
 export const trustedLabel = (a) => !!a && a.src === 'calib' && a.how !== 'eye' && a.distKnown;
 
 /** Shots with a confirmed landing: the labelled set. */
@@ -121,18 +126,22 @@ export function pruneThumbs(state, keep = THUMB_KEEP) {
   for (const s of withThumb.slice(keep)) delete s.calib.thumb;
 }
 
-/** Trigger a file download in the browser. */
-export function download(name, text, type) {
+/** Hand a file to the phone's share sheet where it can take files, else download it. */
+export async function download(name, text, type) {
+  try {
+    const file = new File([text], name, { type });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
   const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type }));
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
-export function downloadLabelled(state, { roundId = null, format = 'json' } = {}) {
+export async function downloadLabelled(state, { roundId = null, format = 'json' } = {}) {
   const n = labelledShots(state, { roundId }).length;
   if (!n) return 0;
   const day = new Date().toISOString().slice(0, 10), tag = roundId ? 'round' : 'all';
-  if (format === 'csv') download(`caddie-cam-labelled-${tag}-${day}.csv`, exportCSV(state, { roundId }), 'text/csv');
-  else download(`caddie-cam-labelled-${tag}-${day}.json`, JSON.stringify(exportJSON(state, { roundId }), null, 1), 'application/json');
+  if (format === 'csv') await download(`caddie-cam-labelled-${tag}-${day}.csv`, exportCSV(state, { roundId }), 'text/csv');
+  else await download(`caddie-cam-labelled-${tag}-${day}.json`, JSON.stringify(exportJSON(state, { roundId }), null, 1), 'application/json');
   return n;
 }
 

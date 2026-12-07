@@ -70,3 +70,4 @@ table.sc { width: 100%; border-collapse: collapse; font-variant-numeric: tabular
 details.more { margin-top: 8px; } details.more > summary { cursor: pointer; color: var(--mut); font-size: 13px; padding: 8px 0; list-style-position: inside; }
 details.more > .grid3 { margin-top: 4px; }
 .land .chip { padding: 10px 14px; font-size: 14px; } .land input[type=number] { min-height: 44px; }
+.btn.link { background: none; border: none; color: var(--mut); text-decoration: underline; min-height: 44px; padding-left: 0; }

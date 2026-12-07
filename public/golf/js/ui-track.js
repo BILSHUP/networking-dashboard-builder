@@ -7,7 +7,7 @@ import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { chipset, wireChips } from './ui-play.js';
 import { predict, corrections } from './learn.js';
-import { landingFromTap, landingPixel, makeLabel, pruneThumbs, describeCor, HOW, HOW_LABEL } from './calib.js';
+import { landingFromTap, landingPixel, makeLabel, pruneThumbs, describeCor, labelledShots, HOW, HOW_LABEL } from './calib.js';
 
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null, land: null, landMode: false, lab: null, prior: null };
 const freshLab = () => ({ carry: '', total: '', off: '', side: null, how: S.settings.lastHow || 'eye', tried: false });
@@ -25,6 +25,7 @@ function build() {
     <input type="file" id="tfile" accept="video/*" hidden>`;
   const v = view();
   $('#ov', v).addEventListener('pointerdown', tap);
+  $('#ov', v).addEventListener('click', landTap); // a click is never a scroll, so a drag across the video can't move the landing mark
   $('#guide', v).onclick = guide;
   $('#tfile', v).onchange = (e) => e.target.files[0] && openFile(e.target.files[0]);
   $('#tview', v).onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; S.settings.view = b.dataset.v; persist(); T.target = null; T.land = null; T.landMode = false; if (T.step === 'review') { T.obs = []; T.res = null; $('#tres', view()).innerHTML = ''; T.step = T.frames && T.src !== 'live' ? 'mark' : T.cap ? 'mark' : 'idle'; if (T.step !== 'mark' || T.src === 'live') T.frames = null; } header(); set(T.step); };
@@ -100,10 +101,16 @@ async function extract() {
 }
 
 // ---- marking + analysis -----------------------------------------------------
+function landTap(e) {
+  if (!T.landMode) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  T.land = [((e.clientX - r.left) / r.width) * T.W, ((e.clientY - r.top) / r.height) * T.H];
+  draw(); controls();
+}
 function tap(e) {
   const c = e.currentTarget, r = c.getBoundingClientRect();
   const p = [((e.clientX - r.left) / r.width) * T.W, ((e.clientY - r.top) / r.height) * T.H];
-  if (T.landMode) { T.land = p; draw(); controls(); return; }
+  if (T.landMode) return;
   if (T.step === 'mark') {
     if (!T.ball) T.ball = p; else if (S.settings.view === 'dtl' && !T.target) T.target = p; else return;
     set('mark');
@@ -174,7 +181,8 @@ function results() {
   const inp = (id, label, val, ph = '') => `<label class="f"><span>${label}</span><input type="number" id="${id}" inputmode="decimal" min="0" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
   el.innerHTML = `<div class="card">
     <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(out.total)}</h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
-    ${adj ? `<div class="row" style="margin-top:6px;align-items:flex-start"><p class="mut small grow" style="margin:0">${gn < 3 ? 'Early estimate: ' : ''}adjusted from ${gn} shot${gn === 1 ? '' : 's'} you marked. Camera alone: ${fd(sim.total)}, ${fside(sim.totalLateral)}.</p><button class="chip" id="corwhy">How?</button></div>` : ''}
+    ${adj ? `<div class="row" style="margin-top:6px;align-items:flex-start"><p class="mut small grow" style="margin:0">${gn < 3 ? 'Early estimate: ' : ''}adjusted from ${gn} shot${gn === 1 ? '' : 's'} you marked. Camera alone: ${fd(sim.total)}, ${fside(sim.totalLateral)}.</p><button class="chip" id="corwhy" style="min-height:44px">How?</button></div>` : ''}
+    ${cor?.off && labelledShots(S, { cameraOnly: true }).length ? '<p class="mut small" style="margin:4px 0 0">Camera only — adjustments from your marked shots are off (Setup → Calibration).</p>' : ''}
     <canvas class="plot" id="plot" height="150" style="margin:10px 0"></canvas>
     <div class="grid3">${M(fd(out.carry), 'carry')}${M(fd(out.total), 'total')}${M(fside(out.lateral), 'offline')}</div>
     <details class="more"${T.moreOpen ? ' open' : ''}><summary>More numbers</summary><div class="grid3">
@@ -192,7 +200,7 @@ function results() {
       <label class="f"><span>Numbers from</span>${chipset('how', HOW, lab.how, (x) => HOW_LABEL[x])}</label>
       <div class="grid2">${inp('lc', `Carry (${du()})`, lab.carry, lab.how === 'monitor' ? 'from the screen' : '')}${inp('lt', `Total (${du()})`, lab.total, lab.how === 'monitor' ? 'from the screen' : '')}</div>
       ${dtl ? `<div class="row" style="margin-bottom:4px"><button class="btn grow" id="landtap">📍 ${T.land ? 'Move the landing mark' : 'Tap where it landed on the video'}</button>${T.land ? '<button class="btn" id="landclr">Clear</button>' : ''}</div><p class="small" id="landdir" style="margin:0 0 8px"></p>` : ''}
-      ${showOff ? `<div class="f"><span class="mut" style="display:block;font-size:12.5px;margin-bottom:3px">Offline (${du()})${dtl && T.land ? ' — used instead of your tap' : ''}</span><div class="row"><input type="number" id="lo" inputmode="decimal" min="0" value="${esc(lab.off)}" placeholder="e.g. 5" style="width:7em">${chipset('side', ['L', 'R'], lab.side, (x) => (x === 'L' ? 'Left' : 'Right'))}</div></div>` : ''}
+      ${showOff ? `<div class="f"><span class="mut" style="display:block;font-size:12.5px;margin-bottom:3px">Offline (${du()})${dtl && T.land ? ' from the screen — if you type it, it replaces your tap' : ''}</span><div class="row"><input type="number" id="lo" inputmode="decimal" min="0" value="${esc(lab.off)}" placeholder="e.g. 5" style="width:7em">${chipset('side', ['L', 'R'], lab.side, (x) => (x === 'L' ? 'Left' : 'Right'))}</div></div>` : ''}
       <p class="small" id="landerr" style="color:var(--bad);margin:0 0 8px" role="alert"></p>
     </div>
     <div class="row"><button class="btn pri grow" id="save">Save shot${round() ? ' & show on map' : ''}</button><button class="btn" id="discard">Discard</button></div></div>`;
@@ -217,7 +225,8 @@ function results() {
     if (err) { landInfo(); $('#landerr', el).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     const shot = addShot({ clubId: club.id, source: 'camera', launch: T.res.L, measured: m, fit: { rms: f.rms, n: f.n, view: S.settings.view }, ...T.tags });
     shot.calib = calibRecord(!!label);
-    if (label) { shot.actual = label; if (shot.start && shot.aim != null) Object.assign(shot.actual, offset(shot.start, shot.aim, label.total, label.lateral)); }
+    // a direction-only mark gets no map position: the Play tab still asks where it finished
+    if (label) { shot.actual = label; if (label.distKnown && shot.start && shot.aim != null) Object.assign(shot.actual, offset(shot.start, shot.aim, label.total, label.dirKnown ? label.lateral : shot.predicted.lateral * (label.total / Math.max(1, shot.predicted.total)))); }
     pruneThumbs(S); changed();
     toast(label ? savedMsg(club, label) : 'Shot saved', label ? 4200 : 2600); again();
     if (round()) emit('goto', 'play');
@@ -227,8 +236,9 @@ function results() {
 function savedMsg(club, label) {
   const c = corrections(S, club.id);
   if (c.off) return 'Saved with your real numbers';
-  if (!label.distKnown) return `Saved. Direction learned — ${describeCor(c).dir}`;
-  return `Saved. Your ${club.name} ${describeCor(c).dist} (${c.nDist} marked)`;
+  if (!label.distKnown) return S.settings.view === 'faceon' ? 'Saved. Offline counts toward your club stats' : 'Saved. Direction noted — add carry or total next time too';
+  const p = Math.round((c.distRatio - 1) * 100), n = c.nDist;
+  return `Saved. Next ${club.name} estimates: ${Math.abs(p) < 1 ? 'unchanged' : `${Math.abs(p)}% ${p < 0 ? 'shorter' : 'longer'}`} (${n} marked shot${n === 1 ? '' : 's'} — settles as you mark more)`;
 }
 
 /**
@@ -250,8 +260,12 @@ function readLabel(strict = false) {
   const label = makeLabel({ carry: c == null ? null : fromU(c), total: t == null ? null : fromU(t), offline: off, tapAt, raw, how: T.lab.how });
   if (tapAt && off == null && !(label && label.tapAngle != null)) return { err: 'That spot is not in front of the camera — move the mark further down the range.' };
   let warn = null;
+  const P = T.res.pred, est = { carry: P?.carry || T.res.sim.carry, total: P?.total || T.res.sim.total };
+  if (tapAt && off == null) { const d = T.cam.ray(T.land[0], T.land[1]); if (Math.atan2(d[2], Math.hypot(d[0], d[1])) > 5 * Math.PI / 180) return { err: 'Tap on the ground where it came down, not in the sky.' }; }
+  const odd = (x, ref) => x != null && ref > 0 && (fromU(x) < ref * 0.5 || fromU(x) > ref * 1.6);
+  if (odd(c, est.carry) || odd(t, est.total)) warn = `That's a long way from the app's ${fd(odd(t, est.total) ? est.total : est.carry)} — check the number. (You can fix a saved shot from the Bag tab.)`;
   if (label?.tapAngle != null) {
-    const guess = Math.atan2(T.res.sim.totalLateral, T.res.sim.total) * 180 / Math.PI, a = label.tapAngle;
+    const guess = Math.atan2(P?.lateral ?? T.res.sim.totalLateral, P?.total || T.res.sim.total) * 180 / Math.PI, a = label.tapAngle;
     if (Math.abs(a) > 35) return { err: 'That mark is far off your target line — move it to where the ball came down.' };
     if (Math.abs(a - guess) > 15 || Math.abs(a) > 25) warn = `That's a long way ${a > guess ? 'right' : 'left'} of the app's guess — move the mark if it's off.`;
   }
@@ -260,7 +274,9 @@ function readLabel(strict = false) {
 function landInfo() {
   const v = view(), d = $('#landdir', v), e = $('#landerr', v); if (!e) return;
   const r = readLabel(!!T.lab?.tried);
-  e.textContent = r.err && (T.lab?.tried || r.err.startsWith('That')) ? r.err : '';
+  e.textContent = r.err && (T.lab?.tried || /^(That|Tap)/.test(r.err)) ? r.err : '';
+  e.style.color = 'var(--bad)';
+  if (!r.err && r.warn && !(T.land && d)) { e.textContent = r.warn; e.style.color = 'var(--warn)'; }
   if (!d) return;
   if (!T.land || r.err) { d.textContent = ''; return; }
   const lab = r.label, fromTap = lab?.tapAngle != null;
@@ -270,10 +286,10 @@ function landInfo() {
 function corSheet(club, cor) {
   const g = cor.global || cor, cd = describeCor(cor), gd = describeCor(g);
   sheet(`<h2>How estimates are adjusted</h2>
-    <p class="mut small">You have marked where ${g.n} tracked shot${g.n === 1 ? '' : 's'} really landed. The app compares each with what the camera measured and nudges new estimates the same way. One or two shots move it only a little; it settles as you mark more. Marks from a launch monitor or rangefinder count double an eyeballed one.</p>
+    <p class="mut small">You have marked where ${g.n} tracked shot${g.n === 1 ? '' : 's'} really landed. The app compares each with what the camera measured and nudges new estimates the same way. One or two shots move it only a little; it settles as you mark more. A mark from a launch monitor or rangefinder outweighs an eyeballed one.</p>
     <h3>${esc(club.name)}${cor.n ? ` · ${cor.n} marked` : ' · none marked yet, so it uses your overall numbers'}</h3>
     <p>Distance: ${cd.dist}.<br>Carry: ${cd.carry}.<br>Direction: ${cd.dir}.</p>
-    ${cor.global ? `<h3>All clubs · ${g.n} marked</h3><p class="small">Distance: ${gd.dist}. Direction: ${gd.dir}.</p>` : ''}
+    ${cor.global && g.n > cor.n ? `<h3>All clubs · ${g.n} marked <span class="mut small" style="font-weight:400">(used for clubs you haven't marked)</span></h3><p class="small">Distance: ${gd.dist}. Direction: ${gd.dir}.</p>` : ''}
     <p class="mut small" style="margin-top:8px">Turn this off or start it again in Setup → Calibration.</p>`);
 }
 
@@ -346,12 +362,12 @@ function draw() {
     }
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
     if (T.landMode && T.land && T.res && T.cam) { // after the golfer's own tap: where the app thought it came down, for comparison
-      const last = T.res.sim.pts[T.res.sim.pts.length - 1], q = landingPixel(T.cam, last.x, -last.y);
+      const P = T.res.pred, q = P ? landingPixel(T.cam, P.carry, (P.lateral * P.carry) / Math.max(1, P.total)) : null;
       if (q && q[0] > -50 && q[0] < T.W + 50 && q[1] > -50 && q[1] < T.H + 50) { g.globalAlpha = 0.7; g.strokeStyle = '#ffc24d'; g.setLineDash([3 * k, 3 * k]); g.beginPath(); g.arc(q[0], q[1], 6 * k, 0, 7); g.stroke(); g.setLineDash([]); g.fillStyle = '#ffc24d'; g.font = `600 ${14 * k}px sans-serif`; g.fillText("app's guess", q[0] + 9 * k, q[1] + 16 * k); g.globalAlpha = 1; }
     }
     if (T.land && (T.landMode || T.step === 'review')) { // the golfer's landing mark: a pin
-      const [x, y] = T.land; g.strokeStyle = '#fff'; g.fillStyle = '#ff5a4d'; g.lineWidth = 2 * k;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 22 * k); g.stroke(); g.beginPath(); g.arc(x, y - 22 * k, 6 * k, 0, 7); g.fill(); g.stroke();
+      const [x, y] = T.land, up = y > 32 * k ? -1 : 1; g.strokeStyle = '#fff'; g.fillStyle = '#ff5a4d'; g.lineWidth = 2 * k;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + up * 22 * k); g.stroke(); g.beginPath(); g.arc(x, y + up * 22 * k, 6 * k, 0, 7); g.fill(); g.stroke();
       g.beginPath(); g.ellipse(x, y, 7 * k, 3 * k, 0, 0, 7); g.stroke();
     }
   }

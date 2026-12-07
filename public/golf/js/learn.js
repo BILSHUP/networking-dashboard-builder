@@ -122,14 +122,17 @@ export function corrections(state, clubId) {
   const none = { distRatio: 1, carryRatio: 1, angBias: 0, n: 0, nDist: 0, nDir: 0, off: true };
   if (state.settings?.useCorrections === false) return clubId ? { ...none, global: none } : none;
   const since = state.settings?.corrSince || 0;
-  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded && s.ts >= since);
+  // "start again" counts from when the landing was marked, not when the shot was hit
+  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded && (s.actual.at || s.ts) >= since);
   // A mark can carry a distance, a direction, or both. Face-on footage cannot see left/right, so its
   // offline numbers say nothing about the tracker's direction error. Eyeballed marks count half.
   const distRow = (s) => s.actual.distKnown !== false, dirRow = (s) => s.actual.dirKnown !== false && s.fit?.view !== 'faceon';
   const w = (s) => (s.actual.src === 'calib' && s.actual.how === 'eye' ? 0.5 : 1);
   const wsum = (l) => l.reduce((t, s) => t + w(s), 0);
   const ratio = (s) => s.actual.total / Math.max(1, s.raw.total);
-  const shrink = (vals, list, k, prior) => { const n = wsum(list); return n ? (median(vals) * n + prior * k) / (n + k) : prior; };
+  // weighted median: a launch-monitor mark really does outvote an eyeballed one
+  const wmed = (vals, list) => { const o = vals.map((v, i) => [v, w(list[i])]).sort((a, b) => a[0] - b[0]); const h = o.reduce((t, x) => t + x[1], 0) / 2; let c = 0; for (let i = 0; i < o.length; i++) { c += o[i][1]; if (Math.abs(c - h) < 1e-9 && i + 1 < o.length) return (o[i][0] + o[i + 1][0]) / 2; if (c > h) return o[i][0]; } return o.length ? o[o.length - 1][0] : 0; };
+  const shrink = (vals, list, k, prior) => { const n = wsum(list); return n ? (wmed(vals, list) * n + prior * k) / (n + k) : prior; };
   const calc = (list, k, d0, c0, a0) => {
     const dl = list.filter(distRow), al = list.filter(dirRow), cl = dl.filter((s) => s.actual.carry > 0 && s.raw.carry > 0);
     const d = dl.map((s) => clamp(ratio(s), 0.6, 1.6));
@@ -161,7 +164,7 @@ export function predict(state, club, launch, env, tags = {}) {
     const total = sim.total * cor.distRatio;
     const conf = clamp(cor.n / 8, 0, 1); // more confirmed shots -> tighter ellipse
     return {
-      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: sim.carry * cor.carryRatio,
+      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: Math.min(sim.carry * cor.carryRatio, total), // carry and total are learned separately; never show carry past total
       sdAlong: Math.max(4, total * (0.1 - 0.04 * conf)), sdLat: Math.max(4, total * (0.09 - 0.03 * conf)),
       raw: { total: sim.total, lateral: sim.totalLateral, carry: sim.carry }, sim, cor,
     };
@@ -190,8 +193,14 @@ export function recommend(state, distance, env) {
 
 /** Prediction error over time (confirmed shots only) — the visible proof the model is learning. */
 export function accuracy(state) {
-  const rows = state.shots.filter((s) => s.predicted && s.actual && s.actual.total != null && !s.actual.excluded).sort((a, b) => a.ts - b.ts);
-  const errs = rows.map((s) => Math.hypot(s.predicted.total - s.actual.total, s.predicted.lateral - s.actual.lateral));
+  // compare only what the golfer actually confirmed: a distance-only mark says nothing about offline
+  // and a direction-only mark nothing about distance
+  const rows = state.shots.filter((s) => s.predicted && s.actual && s.actual.total != null && !s.actual.excluded && (s.actual.distKnown !== false || s.actual.dirKnown !== false)).sort((a, b) => a.ts - b.ts);
+  const errs = rows.map((s) => {
+    const a = s.actual, dOk = a.distKnown !== false, lOk = a.dirKnown !== false;
+    const scale = dOk ? 1 : s.predicted.total / Math.max(1, a.total);
+    return Math.hypot(dOk ? s.predicted.total - a.total : 0, lOk ? s.predicted.lateral - a.lateral * scale : 0);
+  });
   const half = Math.floor(errs.length / 2);
   return {
     n: errs.length, errs, mean: mean(errs),
