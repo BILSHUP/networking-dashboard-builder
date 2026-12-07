@@ -433,7 +433,9 @@ function fillGaps(frames, W, H, pts, i0, times, abs, rel, nK, strong) {
     const t0 = times[k], fx = polyFit(near.map((p) => [times[p.k] - t0, p.x]), unit, ahead ? 1 : 2), fy = polyFit(near.map((p) => [times[p.k] - t0, p.y]), unit, ahead ? 1 : 2);
     if (!fx || !fy) return null;
     const vx = fx[1], vy = fy[1], sp = Math.hypot(vx, vy), step = sp * unit;
-    if (!(step > 0.5)) return null;
+    // very fast early flight (50+ px per frame, a long streak): the filter cannot cover the streak to find
+    // its centre, and a fast ball is big enough for the frame-wide search anyway
+    if (!(step > 0.5) || step > 50) return null;
     const ux = vx / sp, uy = vy / sp, Lh = Math.max(1, Math.min(15, Math.round(step * 0.3)));
     const R = Math.round(Math.min(30, ahead ? Math.max(8, 0.3 * step + 2 * ahead) : Math.max(6, 0.25 * step)));
     const cx = fx[0] + abs[i].dx, cy = fy[0] + abs[i].dy; // frame-i pixels
