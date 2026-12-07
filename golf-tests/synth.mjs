@@ -23,7 +23,10 @@ function texture(w, h, seed, cell = 6) {
  * o: { W,H, fps, pre, post, t0frac, ball:[u,v], ballR, seed,
  *      noise (sigma, grey levels), gainDrift (fraction over clip), flicker (amplitude fraction),
  *      shake (px sigma, random walk), shutter (fraction of frame time the shutter is open; 1 = full blur),
- *      skyLevel, ballLevel, dupEvery (repeat every Nth frame), club (bool) }
+ *      skyLevel, ballLevel, dupEvery (repeat every Nth frame), club (bool),
+ *      camera moves (all per frame, starting from frame 0): pan [px, px] (the phone turns), dolly (px of
+ *      sideways parallax at the bottom row: the phone moves sideways, near ground slides more than the far
+ *      background), roll (radians), zoom (scale factor, e.g. 1.003), bob (px amplitude of a walking bounce) }
  */
 export function renderReal(cam, truth, o = {}) {
   const W = o.W ?? 960, H = o.H ?? 540, fps = o.fps ?? 60, pre = o.pre ?? 10, post = o.post ?? 30, t0frac = o.t0frac ?? 0.5;
@@ -37,7 +40,7 @@ export function renderReal(cam, truth, o = {}) {
     if (y < horizon) return 60 + tex(x * 1.5, y * 1.5) * 70 + tex2(x, y) * 30; // trees: busy texture
     return 85 + tex(x, y) * 35 + tex2(x, y) * 18; // grass
   };
-  const frames = [], truthPts = [], shake = [];
+  const frames = [], truthPts = [], shake = [], moves = [];
   let sx = 0, sy = 0;
   for (let i = 0; i < pre + post; i++) {
     const gain = 1 + (o.gainDrift ?? 0) * (i / (pre + post)) + (o.flicker ?? 0) * Math.sin(i * 2.1);
@@ -73,15 +76,17 @@ export function renderReal(cam, truth, o = {}) {
     if (t1 > 0) { const p = at(t1 - (shutter / fps) / 2), q = cam.project([p.x, p.y, p.z]); if (q) truthPts[frames.length] = q; }
     if (cov) for (let k = 0; k < f.length; k++) if (cov[k]) f[k] = f[k] * (1 - Math.min(1, cov[k])) + ballV * Math.min(1, cov[k]);
     const g = new Uint8Array(W * H);
-    if (sx || sy) shiftInPlace(f, W, H, sx, sy, bgAt);
-    shake.push([-sx, -sy]);
+    const mv = { tx: sx + (o.pan?.[0] ?? 0) * i, ty: sy + (o.pan?.[1] ?? 0) * i + (o.bob ?? 0) * Math.sin(i * 0.7), d: (o.dolly ?? 0) * i, rot: (o.roll ?? 0) * i, z: (o.zoom ?? 1) ** i };
+    if (mv.d || mv.rot || mv.z !== 1) warpInPlace(f, W, H, mv, horizon, bgAt);
+    else if (mv.tx || mv.ty) shiftInPlace(f, W, H, mv.tx, mv.ty, bgAt);
+    shake.push([-sx, -sy]); moves.push(mv);
     sx += gauss(r) * (o.shake ?? 0); sy += gauss(r) * (o.shake ?? 0);
     sx *= 0.9; sy *= 0.9; // a hand-held phone wobbles around a mean position (frame 0 is the reference)
     for (let k = 0; k < g.length; k++) g[k] = Math.max(0, Math.min(255, Math.round(f[k] * gain + gauss(r) * (o.noise ?? 0))));
     frames.push({ t: i / fps, g });
     if (o.dupEvery && i % o.dupEvery === o.dupEvery - 1) { frames.push({ t: (i + 0.5) / fps, g: new Uint8Array(g) }); if (truthPts[frames.length - 2]) truthPts[frames.length - 1] = truthPts[frames.length - 2]; }
   }
-  return { frames, truthPts, impact: pre, W, H, shake };
+  return { frames, truthPts, impact: pre, W, H, shake, moves, horizon };
 }
 
 /** Whole-scene camera shake: content moves by (-sx,-sy) (sub-pixel, bilinear). Truth stays in frame-0 pixels. */
@@ -89,6 +94,27 @@ function shiftInPlace(f, W, H, sx, sy, bgAt) {
   const src = new Float32Array(f);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const X = x + sx, Y = y + sy;
+    if (X < 0 || Y < 0 || X >= W - 1 || Y >= H - 1) { f[y * W + x] = bgAt(X + 40, Y + 40); continue; }
+    const x0 = X | 0, y0 = Y | 0, fx = X - x0, fy = Y - y0, k = y0 * W + x0;
+    f[y * W + x] = (src[k] * (1 - fx) + src[k + 1] * fx) * (1 - fy) + (src[k + W] * (1 - fx) + src[k + W + 1] * fx) * fy;
+  }
+}
+
+/**
+ * General camera move: output pixel (x,y) shows the frame-0 scene at (X,Y) = turn/roll/zoom of (x,y), plus a
+ * sideways parallax that grows with closeness (rows further below the horizon are nearer ground). The ball
+ * is warped with the ground under it, so truth stays in frame-0 pixels.
+ */
+export function cameraMap(m, W, H, horizon, x, y) {
+  const cx = W / 2, cy = H / 2, c = Math.cos(m.rot) / m.z, s = Math.sin(m.rot) / m.z;
+  const Y = cy + (x - cx) * s + (y - cy) * c + m.ty;
+  const X = cx + (x - cx) * c - (y - cy) * s + m.tx + (m.d * Math.max(0, Y - horizon)) / (H - horizon);
+  return [X, Y];
+}
+function warpInPlace(f, W, H, m, horizon, bgAt) {
+  const src = new Float32Array(f);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const [X, Y] = cameraMap(m, W, H, horizon, x, y);
     if (X < 0 || Y < 0 || X >= W - 1 || Y >= H - 1) { f[y * W + x] = bgAt(X + 40, Y + 40); continue; }
     const x0 = X | 0, y0 = Y | 0, fx = X - x0, fy = Y - y0, k = y0 * W + x0;
     f[y * W + x] = (src[k] * (1 - fx) + src[k + 1] * fx) * (1 - fy) + (src[k + W] * (1 - fx) + src[k + W + 1] * fx) * fy;

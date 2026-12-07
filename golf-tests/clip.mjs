@@ -37,7 +37,7 @@ function need(bin) {
   if (r.error) { console.error(`${bin} not found. Install ffmpeg (https://ffmpeg.org/download.html) and make sure ${bin} is on PATH.`); process.exit(2); }
 }
 
-function probe(file) {
+export function probe(file) {
   const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,avg_frame_rate,duration:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', file], { encoding: 'utf8' });
   if (r.status) throw new Error('ffprobe failed: ' + r.stderr);
   const s = JSON.parse(r.stdout).streams[0];
@@ -52,7 +52,7 @@ function probe(file) {
 function procSize(vw, vh, long = 960) { const s = Math.min(1, long / Math.max(vw, vh)); return { W: Math.round((vw * s) / 2) * 2, H: Math.round((vh * s) / 2) * 2 }; }
 
 /** Decode to greyscale frames at processing size, with each frame's real presentation time. */
-function readFrames(file, { start = 0, dur = 3, proc = 960, slowmo = 1, info }) {
+export function readFrames(file, { start = 0, dur = 3, proc = 960, slowmo = 1, info }) {
   const { W, H } = procSize(info.w, info.h, proc);
   const r = spawnSync('ffmpeg', ['-v', 'info', '-nostats', '-ss', String(start), '-t', String(dur), '-i', file,
     '-vf', `scale=${W}:${H}:flags=area,showinfo,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
