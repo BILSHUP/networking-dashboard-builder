@@ -395,17 +395,21 @@ function noiseMap(frames, W, H, from, iA, rel, abs, ball, r) {
   return out;
 }
 
-/** Least-squares v = c0 + c1*t + c2*t^2 (c2 = 0 with fewer than 4 points). */
-function polyFit(tv) {
-  const deg = tv.length >= 4 ? 2 : 1, n = deg + 1, A = Array.from({ length: n }, () => new Float64Array(n + 1));
-  for (const [t, v] of tv) { const p = [1, t, t * t]; for (let a = 0; a < n; a++) { for (let b = 0; b < n; b++) A[a][b] += p[a] * p[b]; A[a][n] += p[a] * v; } }
+/**
+ * Least-squares v = c0 + c1*t + c2*t^2 (deg 2 needs 4+ points, else linear). t is rescaled by `unit` (a frame
+ * interval) so the system is well conditioned at any frame rate; coefficients come back per second.
+ */
+function polyFit(tv, unit, maxDeg = 2) {
+  const deg = Math.min(maxDeg, tv.length >= 4 ? 2 : 1), n = deg + 1, A = Array.from({ length: n }, () => new Float64Array(n + 1));
+  for (const [t0, v] of tv) { const t = t0 / unit, p = [1, t, t * t]; for (let a = 0; a < n; a++) { for (let b = 0; b < n; b++) A[a][b] += p[a] * p[b]; A[a][n] += p[a] * v; } }
+  const scale = A[0][0];
   for (let c = 0; c < n; c++) { // Gauss-Jordan
     let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
     [A[c], A[piv]] = [A[piv], A[c]];
-    if (Math.abs(A[c][c]) < 1e-12) return null;
+    if (Math.abs(A[c][c]) < 1e-9 * scale) return null;
     for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k]; }
   }
-  return [A[0][n] / A[0][0], A[1][n] / A[1][1], deg === 2 ? A[2][n] / A[2][2] : 0];
+  return [A[0][n] / A[0][0], A[1][n] / A[1][1] / unit, deg === 2 ? A[2][n] / A[2][2] / (unit * unit) : 0];
 }
 
 /**
@@ -415,52 +419,71 @@ function polyFit(tv) {
  * streak or a ball smeared by compression adds up along its length while noise does not, so it can be found
  * at a far lower contrast than the frame-wide blob search needs. pts are linkTrack points (shake-free).
  */
-function fillGaps(frames, W, H, pts, i0, times, abs, rel, nK) {
+function fillGaps(frames, W, H, pts, i0, times, abs, rel, nK, strong) {
   if (pts.length < 3) return pts;
   const out = pts.slice(), have = new Set(pts.map((p) => p.k));
+  const dts = []; for (let k = 1; k < times.length; k++) dts.push(times[k] - times[k - 1]);
+  dts.sort((a, b) => a - b);
+  const unit = Math.max(1e-4, dts[dts.length >> 1] || 1 / 60);
+  // predictions use detected points only, so a fill never steers the next one
   const look = (k, ahead) => {
     const i = i0 + k; if (i < 1 || i >= frames.length - 1 || k >= nK) return null;
-    const near = out.slice().sort((a, b) => Math.abs(a.k - k) - Math.abs(b.k - k)).slice(0, 6);
-    const t0 = times[k], fx = polyFit(near.map((p) => [times[p.k] - t0, p.x])), fy = polyFit(near.map((p) => [times[p.k] - t0, p.y]));
+    const near = pts.slice().sort((a, b) => Math.abs(a.k - k) - Math.abs(b.k - k)).slice(0, ahead ? 4 : 6);
+    // past the end a one-sided quadratic swings wildly: extrapolate the last few points linearly
+    const t0 = times[k], fx = polyFit(near.map((p) => [times[p.k] - t0, p.x]), unit, ahead ? 1 : 2), fy = polyFit(near.map((p) => [times[p.k] - t0, p.y]), unit, ahead ? 1 : 2);
     if (!fx || !fy) return null;
-    const dt = (times[Math.min(times.length - 1, k + 1)] - times[Math.max(0, k - 1)]) / (k > 0 && k + 1 < times.length ? 2 : 1);
-    const vx = fx[1], vy = fy[1], sp = Math.hypot(vx, vy), step = sp * dt;
+    const vx = fx[1], vy = fy[1], sp = Math.hypot(vx, vy), step = sp * unit;
     if (!(step > 0.5)) return null;
     const ux = vx / sp, uy = vy / sp, Lh = Math.max(1, Math.min(15, Math.round(step * 0.3)));
-    const R = Math.round(ahead ? Math.max(8, 0.35 * step + 2 * ahead) : Math.max(6, 0.25 * step));
+    const R = Math.round(Math.min(30, ahead ? Math.max(8, 0.3 * step + 2 * ahead) : Math.max(6, 0.25 * step)));
     const cx = fx[0] + abs[i].dx, cy = fy[0] + abs[i].dy; // frame-i pixels
     if (cx < 2 || cy < 2 || cx > W - 3 || cy > H - 3) return null;
-    // three-frame difference on the window (+ filter margin)
+    // the two differences (vs. the aligned previous and next frames) on the window plus the filter's reach
     const M = R + Lh + 2, x0 = Math.max(1, Math.floor(cx - M)), x1 = Math.min(W - 2, Math.ceil(cx + M)), y0 = Math.max(1, Math.floor(cy - M)), y1 = Math.min(H - 2, Math.ceil(cy + M));
     const ww = x1 - x0 + 1, hh = y1 - y0 + 1, A = new Float32Array(ww * hh), B = new Float32Array(ww * hh);
     const g = frames[i].g, P = frames[i - 1].g, N = frames[i + 1].g, sp_ = inv(rel[i]), sn = rel[i + 1];
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const v = g[y * W + x], q = (y - y0) * ww + x - x0;
-      A[q] = v - sp_.gain * bil(P, W, H, x + sp_.dx, y + sp_.dy); B[q] = v - sn.gain * bil(N, W, H, x + sn.dx, y + sn.dy);
+      const k2 = y * W + x, q = (y - y0) * ww + x - x0, v = g[k2];
+      // strong edges leave residue after sub-pixel alignment: take it off, as candidates() does
+      const ge = (Math.abs(P[k2 + 1] - P[k2 - 1]) + Math.abs(P[k2 + W] - P[k2 - W]) + Math.abs(N[k2 + 1] - N[k2 - 1]) + Math.abs(N[k2 + W] - N[k2 - W])) * 0.25 * 0.3;
+      const a = v - sp_.gain * bil(P, W, H, x + sp_.dx, y + sp_.dy), b = v - sn.gain * bil(N, W, H, x + sn.dx, y + sn.dy);
+      A[q] = Math.sign(a) * Math.max(0, Math.abs(a) - ge); B[q] = Math.sign(b) * Math.max(0, Math.abs(b) - ge);
     }
-    const at = (F, x, y) => { const X = Math.round(x) - x0, Y = Math.round(y) - y0; return X < 0 || Y < 0 || X >= ww || Y >= hh ? 0 : F[Y * ww + X]; };
-    const filt = (F, x, y) => { let s = 0, n = 0; for (let a = -Lh; a <= Lh; a++) for (let w = -1; w <= 1; w++) { s += at(F, x + ux * a - uy * w, y + uy * a + ux * w); n++; } return s / n; };
-    const vals = [], posn = [];
+    // matched filter along the direction of travel (3 px wide), sampled on the window
+    const offs = []; for (let a = -Lh; a <= Lh; a++) for (let w = -1; w <= 1; w++) offs.push(Math.round(ux * a - uy * w), Math.round(uy * a + ux * w));
+    const no = offs.length / 2;
+    const filt = (F, X, Y) => { let s2 = 0; for (let j = 0; j < offs.length; j += 2) { const xx = X + offs[j], yy = Y + offs[j + 1]; if (xx >= 0 && yy >= 0 && xx < ww && yy < hh) s2 += F[yy * ww + xx]; } return s2 / no; };
+    const xs = [], ys = [], fa = [], fb = [];
     for (let y = Math.round(cy - R); y <= Math.round(cy + R); y++) for (let x = Math.round(cx - R); x <= Math.round(cx + R); x++) {
       if ((x - cx) ** 2 + (y - cy) ** 2 > R * R || x < 1 || y < 1 || x > W - 2 || y > H - 2) continue;
-      const a = filt(A, x, y), b = filt(B, x, y);
-      vals.push(Math.abs(a) < Math.abs(b) ? a : b); posn.push([x, y, a, b]);
+      xs.push(x); ys.push(y); fa.push(filt(A, x - x0, y - y0)); fb.push(filt(B, x - x0, y - y0));
     }
-    if (vals.length < 20) return null;
-    const sv = vals.map(Math.abs).sort((p, q) => p - q), sig = Math.max(0.5, 1.4826 * sv[sv.length >> 1]);
-    let bi = -1, bv = 0;
-    for (let q = 0; q < vals.length; q++) { const [, , a, b] = posn[q]; if (Math.sign(a) === Math.sign(b) && Math.abs(vals[q]) > bv) { bv = Math.abs(vals[q]); bi = q; } }
-    if (bi < 0 || bv < 6 * sig || bv < 3) return null;
-    // centre: response-weighted mean of the strong pixels around the peak
-    const [px, py] = posn[bi]; let sx = 0, sy = 0, sw = 0;
-    for (let q = 0; q < vals.length; q++) { const [x, y, a] = posn[q]; if (Math.sign(a) !== Math.sign(posn[bi][2]) || Math.abs(vals[q]) < 0.6 * bv || Math.hypot(x - px, y - py) > Lh + 2) continue; sx += x * Math.abs(vals[q]); sy += y * Math.abs(vals[q]); sw += Math.abs(vals[q]); }
+    if (xs.length < 20) return null;
+    // noise of each filtered difference on its own (a plain difference is not zero-inflated like min(a,b))
+    const mad = (v) => { const m = v.slice().sort((p, q) => p - q)[v.length >> 1], d = v.map((x) => Math.abs(x - m)).sort((p, q) => p - q); return 1.4826 * d[d.length >> 1]; };
+    const sig = Math.max(0.6, mad(fa), mad(fb));
+    // the strongest spot where both differences agree, favouring the prediction
+    let bi = -1, bs = 0;
+    for (let q = 0; q < xs.length; q++) {
+      if (Math.sign(fa[q]) !== Math.sign(fb[q])) continue;
+      const v = Math.min(Math.abs(fa[q]), Math.abs(fb[q])), d2 = ((xs[q] - cx) ** 2 + (ys[q] - cy) ** 2) / (R * R);
+      if (v >= 5 * sig && v >= 3 && v * (1 - 0.4 * d2) > bs) { bs = v * (1 - 0.4 * d2); bi = q; }
+    }
+    if (bi < 0) return null;
+    const sg = Math.sign(fa[bi]), pk = Math.min(Math.abs(fa[bi]), Math.abs(fb[bi]));
+    let sx = 0, sy = 0, sw = 0;
+    for (let q = 0; q < xs.length; q++) {
+      if (Math.sign(fa[q]) !== sg || Math.sign(fb[q]) !== sg || Math.hypot(xs[q] - xs[bi], ys[q] - ys[bi]) > Lh + 2) continue;
+      const v = Math.min(Math.abs(fa[q]), Math.abs(fb[q])); if (v < 0.6 * pk) continue;
+      sx += xs[q] * v; sy += ys[q] * v; sw += v;
+    }
     return { k, x: sx / sw - abs[i].dx, y: sy / sw - abs[i].dy, area: 0, filled: true };
   };
   const first = pts[0].k, last = pts[pts.length - 1].k;
-  for (let k = first + 1; k < last; k++) if (!have.has(k)) { const p = look(k, 0); if (p) { out.push(p); out.sort((a, b) => a.k - b.k); } }
-  for (let k = last + 1, miss = 0, n = 1; miss < 2 && n <= 10; k++, n++) {
-    const p = look(k, n); if (p) { out.push(p); miss = 0; } else miss++;
-  }
+  for (let k = first + 1; k < last; k++) if (!have.has(k)) { const p = look(k, 0); if (p) out.push(p); }
+  // a little way past the end, only for a convincing track, and stop at the first miss: once the ball has
+  // landed, gone behind something or faded, the search would only wander through clutter
+  if (strong) for (let k = last + 1, n = 1; n <= 4; k++, n++) { const p = look(k, n); if (!p) break; out.push(p); }
   return out.sort((a, b) => a.k - b.k);
 }
 
@@ -663,7 +686,8 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   const j = best ? best.j : 0, i0 = iA + j, tStill = frames[i0 - 1].t;
   let pts = best ? best.pts : [];
   const cands = candsAll.slice(j), times = timesAll.slice(j);
-  if (o.fill !== false) pts = fillGaps(frames, W, H, pts, i0, times, abs, rel, maxFrames - j);
-  const obs = pts.map((p) => ({ t: times[p.k] - tStill, u: p.x, v: p.y, frame: keep[i0 + p.k] }));
+  if (o.fill !== false) pts = fillGaps(frames, W, H, pts, i0, times, abs, rel, maxFrames - j, pts.length >= 5);
+  // filled: found by the second look (fillGaps), not by the frame-wide search
+  const obs = pts.map((p) => ({ t: times[p.k] - tStill, u: p.x, v: p.y, frame: keep[i0 + p.k], ...(p.filled ? { filled: true } : {}) }));
   return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length, noise, denoised } };
 }
