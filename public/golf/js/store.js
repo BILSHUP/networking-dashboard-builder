@@ -16,7 +16,9 @@ export function defaults() {
     settings: {
       units: 'yd', hand: 'R', skill: 'average', view: 'dtl',
       camDist: 3, camHeight: 1.0, eqFocal: 26, focalPx: null, teeHeight: 0,
-      procLong: 960, fileFps: 60, slowmo: 1, useGps: true,
+      procLong: 960, fileFps: 60, slowmo: 1, useGps: true, tracer: '#ff2d2d', tracerStats: true,
+      theme: 'dark', cues: 'both', autoRearm: false,
+      useCorrections: true, corrSince: 0,
     },
     clubs: DEFAULT_CLUBS.map((c) => ({ ...c })),
     shots: [], rounds: [], activeRoundId: null, lastClubId: 'c6',
@@ -36,8 +38,16 @@ let timer = null;
 export function save(state) {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('save failed', e); }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { onSaveFail(state, e); }
   }, 150);
+}
+// Storage full: drop the oldest shot pictures (the only bulky data) and try again; tell the golfer if that fails.
+function onSaveFail(state, e) {
+  console.warn('save failed', e);
+  let freed = 0;
+  for (const s of [...(state.shots || [])].sort((a, b) => a.ts - b.ts)) if (s.calib?.thumb) { delete s.calib.thumb; freed++; if (freed >= 20) break; }
+  try { if (freed) { localStorage.setItem(KEY, JSON.stringify(state)); return; } } catch { /* still full */ }
+  globalThis.dispatchEvent?.(new CustomEvent('caddie:savefail'));
 }
 export function saveNow(state) { clearTimeout(timer); localStorage.setItem(KEY, JSON.stringify(state)); }
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

@@ -12,6 +12,7 @@
     "golf:bench": "node golf-tests/bench-detect.mjs",
     "golf:bench-flight": "node golf-tests/bench-flight.mjs",
     "golf:calibrate-aero": "node golf-tests/calibrate-aero.mjs",
+    "golf:bench-motion": "node golf-tests/bench-motion.mjs",
     "golf:clips": "node golf-tests/clip.mjs",
     "golf:sample-clips": "node golf-tests/make-sample-clips.mjs"
   },

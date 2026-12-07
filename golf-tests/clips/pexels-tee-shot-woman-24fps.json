@@ -13,18 +13,37 @@
  "start": 7.6,
  "dur": 1.2,
  "source": "https://www.pexels.com/video/16124073/",
- "note": "Pexels stock clip 16124073, 4K 24 fps, camera dollying during the swing (parallax), ball ~4 px wide, flies up in front of the golfer. Checked by eye: impact frame 13, ball streak at about (409,312) in frame 14 (960-wide pixels). KNOWN FAILURE: detector fires early and follows camera-motion edges.",
- "knownFail": true,
+ "note": "Pexels stock clip 16124073, 4K 24 fps, camera dollying and tilting during the swing (parallax), ball ~4 px wide, flies up in front of the golfer. Checked by eye (positions in each frame's own pixels, 960-wide): ball leaves the tee at frame 12 (long streak centred near 415,400), 408,311 at frame 13, hidden by the visor/trees at frame 14, then a faint dark streak against the sky: 403,207 / 400,175 / 398,147 at frames 15-17. Needs camera-motion compensation and a low contrast floor (the streak is only 5-6 grey levels on the sky).",
  "expect": {
-  "impact": 13,
+  "impact": 12,
   "track": [
    [
-    14,
-    409,
-    312
+    12,
+    415,
+    400
+   ],
+   [
+    13,
+    408,
+    311
+   ],
+   [
+    15,
+    403,
+    207
+   ],
+   [
+    16,
+    400,
+    175
+   ],
+   [
+    17,
+    398,
+    147
    ]
   ],
-  "minMatch": 1,
+  "minMatch": 0.8,
   "tolPx": 8
  }
 }

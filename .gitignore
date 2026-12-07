@@ -44,4 +44,4 @@ yarn-error.log*
 /golf-tests/clips/*.mov
 /golf-tests/clips/*.MOV
 /golf-tests/clips/*.m4v
-golf-tests/data/
+/golf-tests/data/
