@@ -2,14 +2,14 @@
 import { S, $, $$, esc, toast, sheet, on, emit, changed, persist, round, curHole, curPos, addShot, setActualManual, clubById, activeClubs, priorFor, envFor, fd, fdn, fspeed, fheight, fside, du, fromU, bearing } from './core.js';
 import { LiveCapture, framesFromVideo } from './capture.js';
 import { ballPatchScore } from './detect.js';
-import { detectShotAsync } from './detect-worker.js';
+import { detectShotAsync, cancelDetect } from './detect-worker.js';
 import { makeCamera, fitLaunch, focalPx, projectFlight } from './fit.js';
 import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { chipset, wireChips } from './ui-play.js';
 import { timedPath, playReplay, drawFinal, recordCanvas, canvasBlob, prepareShare, shareNow, downloadBlob } from './replay.js';
-import { renderSessionCard } from './ui-session.js';
-import { cue as playCue } from './cues.js';
+import { renderSessionCard, syncSessionStart } from './ui-session.js';
+import { cue as playCue, setSoundWanted } from './cues.js';
 
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null };
 const AXIS_FOR = { slice: 14, fade: 5, straight: 0, draw: -5, hook: -14, push: 0, pull: 0 };
@@ -100,15 +100,15 @@ async function extract() {
   const ac = (T.ac = new AbortController());
   let out;
   try {
-    out = await framesFromVideo(video, { tStart, tEnd: Math.min(video.duration, cur + 1.6 * s.slowmo), fps: s.fileFps, slowmo: s.slowmo, procLong: s.procLong, signal: ac.signal, onProgress: (p) => { $('.big', view()).textContent = `Reading frames… ${Math.round(p * 100)}%`; } });
+    out = await framesFromVideo(video, { tStart, tEnd: Math.min(video.duration, cur + 1.6 * s.slowmo), fps: s.fileFps, slowmo: s.slowmo, procLong: s.procLong, signal: ac.signal, onProgress: (p) => { T.msg = `Reading frames… ${Math.round(p * 100)}%`; const b = $('#tstatus b', view()); if (b && T.step === 'busy') b.textContent = T.msg; } });
   } catch (e) {
     T.extracting = false; T.abort = false;
-    console.error(e); toast('Could not read frames from this clip: ' + (e?.message || e)); cueFor('error');
+    console.error(e); toast('Could not read this clip: ' + (e?.message || e)); cueFor('error');
     video.currentTime = cur; return set('scrub', '');
   }
   T.extracting = false;
   if (T.abort || out.stopped === 'abort') { T.abort = false; video.currentTime = cur; return set('scrub', ''); }
-  if (out.frames.length < 6) { toast(out.stopped ? 'The video could not be read — try another clip.' : 'Not enough video after that point — scrub to just before impact.'); return set('scrub', ''); }
+  if (out.frames.length < 6) { toast(out.stopped ? 'Could not read the video — try another clip' : 'Too little video left — scrub to just before impact'); return set('scrub', ''); }
   if (out.dropped || out.stopped) toast(`${out.dropped} frame${out.dropped === 1 ? '' : 's'} could not be read${out.stopped ? ' — stopped early' : ''}`);
   T.frames = out.frames; T.vmap = { tStart, slowmo: s.slowmo }; stageSize(out.W, out.H); video.controls = false; video.hidden = true; T.idx = 0;
   set('mark');
@@ -123,7 +123,7 @@ function tap(e) {
     set('mark');
   } else if (T.step === 'review' && T.det && T.frames) {
     const base = T.det.impact != null ? T.det.impact : 1;
-    if (T.idx < base) return toast('Step forward to a frame after impact, then tap the ball.');
+    if (T.idx < base) return toast('Go to a frame after impact, then tap the ball');
     T.obs = T.obs.filter((o) => o.frame !== T.idx);
     T.obs.push({ t: T.frames[T.idx].t - T.det.tStill, u: p[0], v: p[1], frame: T.idx, manual: true });
     T.obs.sort((a, b) => a.frame - b.frame);
@@ -142,7 +142,7 @@ async function analyze() {
   if (T.frames !== frames || T.run !== run) return; // a newer clip or analysis superseded this one
   if (det.error || !det.obs.length) {
     // live false trigger (waggle, someone walking past): if the ball is still sitting there, quietly re-arm
-    if (T.src === 'live' && T.cap && ballPatchScore(T.frames[T.frames.length - 1].g, T.frames[0].g, T.W, T.H, Math.round(T.ball[0]), Math.round(T.ball[1]), 4) < 10) { toast('Movement near the ball ignored — still armed'); return arm(); }
+    if (T.src === 'live' && T.cap && ballPatchScore(T.frames[T.frames.length - 1].g, T.frames[0].g, T.W, T.H, Math.round(T.ball[0]), Math.round(T.ball[1]), 4) < 10) { toast('Ignored movement — still armed'); return arm(); }
     T.det = det.error ? { impact: 1, tStill: T.frames[0].t, frameGap: T.frames[1].t - T.frames[0].t, obs: [] } : det;
     T.obs = []; T.res = null; T.idx = Math.min(T.frames.length - 1, (T.det.impact || 1));
     $('#tres', view()).innerHTML = `<div class="card"><b>Couldn't find the ball flight automatically.</b><p class="mut small">Step through the frames with the slider and tap the ball in two or more frames after impact — the app will fit the flight to your taps.</p></div>`;
@@ -182,35 +182,41 @@ function results() {
   const M = (val, label, ok) => `<div class="metric"><b>${val}</b><span>${label}${ok == null ? '' : tag(ok)}</span></div>`;
   const dir = (x, u = '°') => (Math.abs(x) < 0.05 ? '0' + u : Math.abs(x).toFixed(1) + u + (x > 0 ? ' R' : ' L'));
   const conf = f.n >= 6 && f.rms < 3 ? 'Good track' : f.n >= 3 ? 'Fair track' : 'Weak track';
-  el.innerHTML = `<div class="card">
+  // carry is the headline once here (and once on the replay overlay); total and offline sit under it, the
+  // three launch numbers the camera measures come next, everything else folds under "More numbers"
+  el.innerHTML = `<div class="card review">
     <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(sim.carry)} <span class="hsub">carry</span></h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
-    <p class="mut small" style="margin:2px 0 0">${fd(sim.total)} total with roll · ${fside(sim.totalLateral)} where it finished</p>
-    <canvas class="plot" id="plot" height="150" style="margin:10px 0"></canvas>
+    <p class="mut small" style="margin:2px 0 8px">${fd(sim.total)} total with roll · ${fside(sim.totalLateral)} where it finished</p>
     <div class="grid3">
-      ${M(fd(sim.carry), 'carry')}${M(fd(sim.total), 'total')}${M(fside(sim.totalLateral), 'offline')}
       ${M(fspeed(L.ballSpeed), 'ball speed', m.speed)}${M(L.vla.toFixed(1) + '°', 'launch angle', m.vla)}${M(dir(L.hla), 'start direction', m.hla)}
-      ${M(fspeed(L.ballSpeed / smashFactor(club)), 'club speed', false)}${M(Math.round(L.spin / 10) * 10 + ' rpm', 'spin', false)}${M(dir(L.spinAxis), 'spin axis', m.axis)}
-      ${M(fheight(sim.apex), 'peak height')}${M(sim.hang.toFixed(1) + ' s', 'hang time')}${M(Math.round(sim.descent) + '°', 'landing angle')}
-      ${M(fside(sim.curve).replace('on line', 'none'), 'curve')}${M(fd(sim.roll), 'roll-out')}${M(smashFactor(club).toFixed(2), 'smash (typical)')}
     </div>
     <p class="mut small" style="margin:10px 0 6px">${S.settings.view === 'faceon' ? 'Face-on view cannot see left/right — tell the app what the ball did:' : m.axis ? 'Curve was measured from the tracked flight.' : 'The ball left the frame before it curved — tell the app what it did:'}</p>
     <label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, T.tags.shape)}</label>
     <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, T.tags.contact, (x) => CONTACT_LABEL[x] || x)}</label>
     ${round() ? '' : `<div class="grid2"><label class="f"><span>Actual distance, if known (${du()})</span><input type="number" id="ad" inputmode="numeric" placeholder="optional"></label><label class="f"><span>Offline (− left / + right)</span><input type="number" id="al" inputmode="numeric" placeholder="0"></label></div>`}
-    <div class="row"><button class="btn pri grow" id="save">Save shot${round() ? ' & show on map' : ''}</button><button class="btn" id="discard">Discard</button></div></div>`;
+    <details class="more" id="more"${T.moreOpen ? ' open' : ''}><summary>More numbers</summary>
+      <canvas class="plot" id="plot" height="150" style="margin:6px 0 10px" role="img" aria-label="Flight from the side and from above"></canvas>
+      <div class="grid3">
+      ${M(fspeed(L.ballSpeed / smashFactor(club)), 'club speed', false)}${M(Math.round(L.spin / 10) * 10 + ' rpm', 'spin', false)}${M(dir(L.spinAxis), 'spin axis', m.axis)}
+      ${M(fheight(sim.apex), 'peak height')}${M(sim.hang.toFixed(1) + ' s', 'hang time')}${M(Math.round(sim.descent) + '°', 'landing angle')}
+      ${M(fside(sim.curve).replace('on line', 'none'), 'curve')}${M(fd(sim.roll), 'roll-out')}${M(smashFactor(club).toFixed(2), 'smash (typical)')}
+      </div></details>
+    <div class="savebar row"><button class="btn pri grow" id="save">Save shot${round() ? ' & show on map' : ''}</button><button class="btn" id="discard">Discard</button></div></div>`;
   wireChips(el, T.tags);
   $$('[data-set]', el).forEach((s) => s.addEventListener('click', () => setTimeout(() => { const keep = [$('#ad', el)?.value, $('#al', el)?.value]; compute(); draw(); if ($('#ad', el)) { $('#ad', el).value = keep[0]; $('#al', el).value = keep[1]; } }, 0)));
-  plot($('#plot', el), sim);
+  const more = $('#more', el), drawPlot = () => more.open && plot($('#plot', el), sim);
+  more.addEventListener('toggle', () => { T.moreOpen = more.open; drawPlot(); });
+  drawPlot();
   $('#discard', el).onclick = again;
   $('#save', el).onclick = () => {
     const shot = addShot({ clubId: club.id, source: 'camera', launch: T.res.L, measured: m, fit: { rms: f.rms, n: f.n, view: S.settings.view }, ...T.tags });
     const ad = parseFloat($('#ad', el)?.value);
     if (isFinite(ad)) { setActualManual(shot, fromU(ad), fromU(parseFloat($('#al', el).value) || 0)); changed(); }
-    toast(`Saved · ${club.name} ${fd(sim.carry)} carry`); again();
+    toast(`Saved · ${club.name} ${fd(sim.carry)}`); again();
     if (S.settings.autoRearm && T.src === 'live' && T.cap && T.ball && (S.settings.view === 'faceon' || T.target) && !round()) arm();
     if (round()) return emit('goto', 'play');
     // show the session row this shot just changed; keep the live camera in view while it is running
-    renderSessionCard($('#tsess', view()), { flash: club.id, scroll: !T.cap });
+    sessionCard({ flash: club.id, scroll: !T.cap });
   };
 }
 function again() { T.frames = null; T.obs = []; T.res = null; T.det = null; $('#tres', view()).innerHTML = ''; if (T.src === 'live' && T.cap) set('mark'); else if (T.src === 'file') { const v = $('#stage video', view()); v.hidden = false; v.controls = true; T.ball = T.target = null; set('scrub', ''); } else { T.src = null; set('idle', ''); } }
@@ -256,7 +262,7 @@ function draw() {
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
-  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.step === 'idle' ? T.msg || 'Camera off — start it or import a clip below' : T.msg || '';
+  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.step === 'idle' ? T.msg || 'Camera off — start it or import a clip below' : T.step === 'busy' ? '' : T.msg || ''; // busy: the status bar says it
   $('#stage', v).classList.toggle('idle', T.step === 'idle');
 }
 
@@ -286,10 +292,19 @@ function controls() {
   const fr = $('#fr', el); if (fr) { const lab = () => ($('#frn', el).textContent = `frame ${T.idx + 1}${T.det && T.idx === T.det.impact ? ' ⚡' : ''}`); fr.oninput = () => { T.idx = +fr.value; lab(); draw(); }; lab(); }
 }
 
-export function renderTrack() { build(); header(); draw(); controls(); extras(); renderSessionCard($('#tsess', view())); }
-on('change', () => { if (T.built && !view().hidden) { header(); renderSessionCard($('#tsess', view())); } });
+/** Store a moved session start (outside rendering), then draw the session card. */
+function sessionCard(o) { syncSessionStart(); renderSessionCard($('#tsess', view()), o); }
+export function renderTrack() { build(); header(); draw(); controls(); extras(); sessionCard(); }
+on('change', () => { if (T.built && !view().hidden) { header(); sessionCard(); } });
 // test hook: lets automated tests push synthetic frames through the real UI pipeline
-window.__caddie = { T, inject(frames, W, H, ball, target) { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; return analyze(); } };
+const testClip = (frames, W, H, ball, target) => { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; };
+window.__caddie = {
+  T,
+  /** analyse synthetic frames directly (resolves when the result is on screen) */
+  inject(frames, W, H, ball, target) { testClip(frames, W, H, ball, target); return analyze(); },
+  /** the same through the busy screen, as the Analyse button does (so Cancel can be exercised) */
+  analyse(frames, W, H, ball, target) { testClip(frames, W, H, ball, target); startAnalyze(); },
+};
 
 // ---- analysis runner: errors + cancel ------------------------------------------
 function startAnalyze() { T.abort = false; set('busy', 'Analysing…'); setTimeout(runAnalyze, 30); }
@@ -307,6 +322,7 @@ function cancelBusy() {
   T.abort = true;
   if (T.extracting) return T.ac?.abort(); // extract() stops reading and returns to scrubbing
   T.run = (T.run || 0) + 1; // a running analysis sees a newer run and drops its result
+  cancelDetect(); // and the worker doing it is stopped, so the next shot does not queue behind it
   if (T.src === 'live') T.frames = null;
   set(T.src === 'live' && !T.cap ? 'idle' : 'mark', 'Cancelled');
 }
@@ -318,6 +334,7 @@ export function leaveTrack() {
 }
 
 // ---- status bar + cues ---------------------------------------------------------
+setSoundWanted(() => ['both', 'sound'].includes(S.settings.cues || 'both'));
 function cueFor(kind) { const c = S.settings.cues || 'both'; if (c !== 'off') playCue(kind, { sound: c !== 'vib', haptic: c !== 'sound' }); }
 function extras(prev) {
   const v = view(); if (!v || !T.built) return;
@@ -395,7 +412,7 @@ async function shareVideo() {
   if (!canReplay() || RP) return;
   const c = $('#ov', view()); toast('Recording replay…', 4000);
   const blob = await recordCanvas(c, () => replay()?.done);
-  if (!blob || !blob.size) return toast('Video recording is not supported in this browser');
+  if (!blob || !blob.size) return toast('This browser cannot record video');
   shareSheet(prepareShare(blob, `caddie-cam-${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`), 'video');
 }
 /** The file is ready: preview it, and let a fresh tap open the share sheet (or save it). */

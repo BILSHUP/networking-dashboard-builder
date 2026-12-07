@@ -180,3 +180,33 @@ test('prepareShare/shareNow: navigator.share is called synchronously from the cl
   assert.equal(prepareShare(new Blob(['x']), 'a', {}).canShare, false, 'no Web Share API');
   assert.equal(prepareShare(new Blob(['x']), 'a', { share() {}, canShare() { throw new Error('bad'); } }).canShare, false);
 });
+
+test('session start: a very long shot history does not overflow (no Math.max spread)', () => {
+  const now = 1e12, many = Array.from({ length: 300000 }, (_, i) => ({ roundId: null, ts: now - 2 * H + i }));
+  assert.equal(sessionStart(now - 4 * H, many, now), now - 4 * H, 'kept alive by the latest of 300k shots');
+  assert.equal(sessionStart(now - 9 * H, many.map((s) => ({ ...s, ts: s.ts - 7 * H })), now), now, 'idle gap still starts a new session');
+});
+
+test('cues: no AudioContext is created by a tap while sound cues are off; one is once they are on', async () => {
+  const listeners = [], made = [];
+  const saved = globalThis.window;
+  globalThis.window = {
+    AudioContext: class { constructor() { made.push(this); this.state = 'suspended'; } resume() { this.state = 'running'; } },
+    addEventListener(type, fn) { listeners.push({ type, fn }); },
+    removeEventListener(type, fn) { const i = listeners.findIndex((l) => l.fn === fn); if (i >= 0) listeners.splice(i, 1); },
+  };
+  try {
+    const { setSoundWanted } = await import('../public/golf/js/cues.js?audio-test');
+    const tap = () => listeners.filter((l) => l.type === 'pointerdown').forEach((l) => l.fn());
+    tap();
+    assert.equal(made.length, 0, 'cues off by default until told: no context');
+    let mode = 'off'; setSoundWanted(() => mode === 'both' || mode === 'sound');
+    tap(); mode = 'vib'; tap();
+    assert.equal(made.length, 0, 'off / vibration only: still no context');
+    mode = 'sound'; tap();
+    assert.equal(made.length, 1, 'sound on: the next tap unlocks audio');
+    assert.equal(made[0].state, 'running');
+    tap();
+    assert.equal(made.length, 1, 'only once');
+  } finally { globalThis.window = saved; }
+});

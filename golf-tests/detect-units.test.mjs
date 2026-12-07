@@ -3,7 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blobShape, mergeNear, candidates, launchRay, shapeCost, trackFit, projFit, midExposure, refineStreaks, detectShot, extendTrack, perspectiveCentres } from '../public/golf/js/detect.js';
-import { detectShotAsync, makeDetectClient, packFrames, framesUsable, jobTimeout } from '../public/golf/js/detect-worker.js';
+import { detectShotAsync, makeDetectClient, packFrames, framesUsable, jobTimeout, slimJob, runJob } from '../public/golf/js/detect-worker.js';
+import { renderReal } from './synth.mjs';
+import { makeCamera as makeCam, focalPx as focal } from '../public/golf/js/fit.js';
 import { seekFrame, readFrames } from '../public/golf/js/capture.js';
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -346,4 +348,83 @@ test('readFrames: abort signal, consecutive timeouts and the overall budget stop
   assert.equal(h.stopped, 'timeouts'); assert.equal(h.frames.length, 5); assert.equal(h.dropped, 3);
   const b = await readFrames(gridVideo({ hangFrom: 2 }), { ...o, budgetMs: 40, maxTimeouts: 99 }, grab, 2, 2);
   assert.equal(b.stopped, 'budget'); assert.equal(b.frames.length, 2); assert.ok(b.dropped >= 1 && b.dropped <= 4);
+});
+
+/** A fake Worker that runs the real worker-side job (runJob) and, like the real one, transfers the buffer back. */
+function realishWorkerFactory({ hang = false, badReply = false } = {}) {
+  const made = [];
+  const spawn = () => {
+    const w = { terminated: false, jobs: [], onmessage: null, onerror: null, onmessageerror: null,
+      terminate() { this.terminated = true; },
+      postMessage(msg, transfer) {
+        assert.equal(transfer?.[0], msg.buf, 'pixels go as one transferred buffer');
+        this.jobs.push({ frames: msg.ts.length, bytes: msg.buf.byteLength, opts: msg.opts });
+        if (hang) return;
+        if (badReply) { setTimeout(() => !this.terminated && this.onmessageerror?.({}), 1); return; }
+        const out = runJob(structuredClone(msg, { transfer: [msg.buf] }));
+        setTimeout(() => !this.terminated && this.onmessage?.({ data: out }), 1);
+      } };
+    made.push(w);
+    setTimeout(() => w.onmessage?.({ data: { ready: true } }), 1);
+    return w;
+  };
+  return { spawn, made };
+}
+const benchClip = (o = {}) => {
+  const W = 960, H = 540, ball = [470, 430];
+  const cam = makeCam({ view: 'dtl', hand: 'R', f: focal(26, W), W, H, dist: 3, height: 1, ball, target: [485, 210] });
+  return { W, H, ball, clip: renderReal(cam, { ballSpeed: 50, vla: 19, hla: 3, spin: 5500, spinAxis: 0 }, { ball, fps: 60, seed: 5, ballR: 3, noise: 2, ...o }) };
+};
+
+test('worker client: repeated frames are not copied, and the answer is identical to detectShot on all the frames', async () => {
+  const { W, H, ball, clip } = benchClip({ dupEvery: 3 }); // the bench's "dup frames" clip
+  const opts = { view: 'dtl', hand: 'R', ballR: 3 };
+  const direct = detectShot(clip.frames, W, H, ball, opts);
+  const { spawn, made } = realishWorkerFactory();
+  const c = makeDetectClient({ spawn, fallback: () => assert.fail('no fallback expected') });
+  const viaWorker = await c.run(clip.frames, W, H, ball, opts);
+  assert.ok(direct.obs.length >= 10, 'the clip is tracked');
+  assert.deepEqual(viaWorker, direct, 'same impact, points, frame indices, candidates and quality');
+  const job = made[0].jobs[0];
+  assert.ok(job.frames < clip.frames.length, `sent ${job.frames} of ${clip.frames.length} frames`);
+  assert.equal(job.bytes, job.frames * W * H);
+  assert.ok(framesUsable(clip.frames, W, H), 'the caller keeps its pixels');
+  // a clip with no repeats goes unchanged
+  const plain = benchClip();
+  assert.equal(slimJob(plain.clip.frames, W, H, opts), null);
+  assert.deepEqual(await c.run(plain.clip.frames, W, H, ball, opts), detectShot(plain.clip.frames, W, H, ball, opts));
+  assert.equal(made[0].jobs[1].frames, plain.clip.frames.length);
+});
+
+test('worker client: cancel terminates the busy worker, the job resolves as cancelled, the next job starts at once', async () => {
+  const hung = realishWorkerFactory({ hang: true });
+  let n = 0;
+  const spawn = () => (n++ === 0 ? hung.spawn() : realishWorkerFactory().spawn());
+  const c = makeDetectClient({ spawn, fallback: () => assert.fail('a cancelled job must not fall back'), timeoutFor: () => 60000 });
+  const fr = tinyFrames(8, 16, 12);
+  const first = c.run(fr, 16, 12, [8, 6]);
+  const queued = c.run(fr, 16, 12, [8, 6]);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(hung.made[0].jobs.length, 1, 'the first job is running');
+  c.cancel();
+  assert.deepEqual(await first, { error: 'cancelled' });
+  assert.deepEqual(await queued, { error: 'cancelled' }, 'jobs queued before the cancel are dropped too');
+  assert.ok(hung.made[0].terminated, 'the worker is terminated, not left to finish');
+  assert.equal(c.stats.cancelled, 1); assert.equal(c.stats.timeouts, 0);
+  const t0 = Date.now(), next = await c.run(fr, 16, 12, [8, 6]);
+  assert.ok(!next.error || next.error !== 'cancelled', 'a job after the cancel runs');
+  assert.ok(Date.now() - t0 < 1000, 'and does not wait behind the abandoned one');
+  assert.equal(n, 2, 'on a fresh worker');
+});
+
+test('worker client: a reply that cannot be deserialised (messageerror) falls back to the main thread', async () => {
+  const { spawn, made } = realishWorkerFactory({ badReply: true });
+  const c = makeDetectClient({ spawn, fallback: (f) => ({ main: true, n: f.length }) });
+  assert.deepEqual(await c.run(tinyFrames(), 4, 3, [1, 1]), { main: true, n: 6 });
+  assert.ok(made[0].terminated); assert.equal(c.stats.crashes, 1);
+});
+
+test('worker client: the hang timeout is bounded for long clips', () => {
+  assert.ok(jobTimeout(420) <= 90000, `420 frames: ${jobTimeout(420)} ms`);
+  assert.ok(jobTimeout(30) >= 15000, 'short clips still get time for the worker to warm up');
 });

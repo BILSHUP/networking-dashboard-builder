@@ -6,20 +6,30 @@
 // The caller's frames are never handed over: their pixels are copied into one buffer that is transferred
 // (so the copy costs one memcpy, not a structured clone), and the originals stay usable for drawing the
 // preview while the job runs, for a second analysis, and for the main-thread fallback.
-import { detectShot } from './detect.js';
+// To keep that copy small, frames that repeat the previous one are dropped first, exactly as detectShot's
+// own dedupe would drop them (the detector reads every pixel of every kept frame -- whole-frame shake
+// alignment, brightness means -- so cropping to a region would change its results). The worker sends the
+// buffer back with the answer so its copy is released at once instead of whenever its GC runs.
+import { detectShot, dedupe } from './detect.js';
 
 const IN_WORKER = typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope;
 
+/** The worker's side of one job: rebuild frame views on the transferred buffer and run the detector. */
+export function runJob({ id, buf, ts, W, H, ball, opts }) {
+  try {
+    const n = W * H, frames = ts.map((t, i) => ({ t, g: new Uint8Array(buf, i * n, n) }));
+    return { id, res: detectShot(frames, W, H, ball, opts) };
+  } catch (err) {
+    return { id, error: String(err?.message || err) };
+  }
+}
+
 if (IN_WORKER) {
   self.onmessage = (e) => {
-    const { id, buf, ts, W, H, ball, opts } = e.data || {};
-    try {
-      const n = W * H, frames = ts.map((t, i) => ({ t, g: new Uint8Array(buf, i * n, n) }));
-      self.postMessage({ id, res: detectShot(frames, W, H, ball, opts) });
-    } catch (err) {
-      self.postMessage({ id, error: String(err?.message || err) });
-    }
+    const d = e.data || {}, out = runJob(d);
+    try { self.postMessage({ ...out, buf: d.buf }, d.buf ? [d.buf] : []); } catch { self.postMessage(out); }
   };
+  self.onmessageerror = () => self.postMessage({ id: null, messageerror: true });
   self.postMessage({ ready: true });
 }
 
@@ -35,8 +45,32 @@ export function packFrames(frames, W, H) {
   return { buf, ts: frames.map((f) => f.t) };
 }
 
-/** How long a job may take before the worker is presumed hung: generous, since phones are slow. */
-export const jobTimeout = (nFrames) => 20000 + 400 * nFrames;
+/**
+ * Drop repeated frames before they are copied, the way detectShot would, and map the worker's answer
+ * (which indexes the kept frames) back to indices into the caller's frames. Returns null when nothing
+ * would be dropped (or the caller turned dedupe off) so the job is sent unchanged.
+ */
+export function slimJob(frames, W, H, opts = {}) {
+  if (opts.dedupe === false || frames.length < 2) return null;
+  const keep = dedupe(frames, W, H);
+  if (keep.length === frames.length) return null;
+  return {
+    frames: keep.map((i) => frames[i]),
+    opts: { ...opts, dedupe: false },
+    unmap(res) {
+      if (!res || res.error) return res;
+      const k = (i) => keep[i] ?? i;
+      return { ...res, impact: k(res.impact), obs: res.obs.map((o) => ({ ...o, frame: k(o.frame) })), candFrames: res.candFrames?.map(k),
+        quality: res.quality && { ...res.quality, dropped: frames.length - keep.length + res.quality.dropped } };
+    },
+  };
+}
+
+/**
+ * How long a job may take before the worker is presumed hung. The detector runs at ~6-22 ms a frame on a
+ * laptop; this allows a phone several times slower (about 80 s for 420 frames) before giving up on it.
+ */
+export const jobTimeout = (nFrames) => 15000 + 150 * nFrames;
 
 /**
  * The worker client, with its environment injected so the logic runs (and is tested) without a browser.
@@ -48,8 +82,8 @@ export const jobTimeout = (nFrames) => 20000 + 400 * nFrames;
  * After maxFailures failed starts/crashes in a row the worker is given up on for good.
  */
 export function makeDetectClient({ spawn, fallback = detectShot, timeoutFor = jobTimeout, startTimeout = 5000, maxFailures = 2 } = {}) {
-  let worker = null, failures = 0, seq = 0, tail = Promise.resolve();
-  const stats = { worker: 0, fallback: 0, timeouts: 0, crashes: 0 };
+  let worker = null, failures = 0, seq = 0, tail = Promise.resolve(), current = null, gen = 0;
+  const stats = { worker: 0, fallback: 0, timeouts: 0, crashes: 0, cancelled: 0 };
   const kill = (w) => { try { w.terminate(); } catch { /* already gone */ } if (worker === w) worker = null; };
   const start = () => new Promise((resolve, reject) => {
     let w;
@@ -64,32 +98,48 @@ export function makeDetectClient({ spawn, fallback = detectShot, timeoutFor = jo
     try { worker = await start(); return worker; } catch { failures++; return null; }
   };
   const local = (frames, W, H, ball, opts) => { stats.fallback++; return fallback(frames, W, H, ball, opts); };
-  const runOne = async (frames, W, H, ball, opts) => {
+  const CANCELLED = { error: 'cancelled' };
+  const runOne = async (frames, W, H, ball, opts, g) => {
+    if (g !== gen) return CANCELLED; // cancelled while it waited its turn
     if (!framesUsable(frames, W, H)) return { error: 'no-frames' }; // never analyse emptied buffers
     const w = await getWorker();
+    if (g !== gen) return CANCELLED;
     if (!w) return local(frames, W, H, ball, opts);
-    const { buf, ts } = packFrames(frames, W, H), id = ++seq;
+    const slim = slimJob(frames, W, H, opts), sent = slim ? slim.frames : frames;
+    let { buf, ts } = packFrames(sent, W, H);
+    const id = ++seq;
     const out = await new Promise((resolve) => {
       let done = false;
-      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
-      const timer = setTimeout(() => { stats.timeouts++; failures++; kill(w); finish({ retry: true }); }, timeoutFor(frames.length));
-      w.onmessage = (e) => { const d = e.data || {}; if (d.id === id) finish(d); };
-      w.onerror = (e) => { e?.preventDefault?.(); stats.crashes++; failures++; kill(w); finish({ retry: true }); };
-      try { w.postMessage({ id, buf, ts, W, H, ball, opts }, [buf]); } catch { finish({ retry: true, unsent: true }); }
+      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); if (current?.id === id) current = null; resolve(r); };
+      const fail = (kind) => () => { stats[kind]++; failures++; kill(w); finish({ retry: true }); };
+      const timer = setTimeout(fail('timeouts'), timeoutFor(sent.length));
+      current = { id, cancel: () => { stats.cancelled++; kill(w); finish(CANCELLED); } };
+      w.onmessage = (e) => { const d = e.data || {}; if (d.id === id) finish(d); else if (d.messageerror) fail('crashes')(); };
+      w.onerror = (e) => { e?.preventDefault?.(); fail('crashes')(); };
+      w.onmessageerror = fail('crashes'); // the answer could not be deserialised
+      try { w.postMessage({ id, buf, ts, W, H, ball, opts: slim ? slim.opts : opts }, [buf]); } catch { finish({ retry: true, unsent: true }); }
+      buf = null; // transferred (or failed): this side keeps no reference to the copy
     });
+    if (out === CANCELLED) return CANCELLED;
     if (out.retry) return local(frames, W, H, ball, opts); // the originals are intact: run it here
     failures = 0; stats.worker++;
     if (out.error) throw new Error(out.error);
-    return out.res;
+    return slim ? slim.unmap(out.res) : out.res;
   };
   return {
     stats,
     /** detectShot(frames, W, H, ball, opts) off the main thread. opts must be plain data (no functions). */
     run(frames, W, H, ball, opts = {}) {
-      const p = tail.then(() => runOne(frames, W, H, ball, opts));
+      const g = gen, p = tail.then(() => runOne(frames, W, H, ball, opts, g));
       tail = p.catch(() => {});
       return p;
     },
+    /**
+     * Drop the running job and any queued ones: they resolve to { error: 'cancelled' }. A worker busy on a
+     * job is terminated (it cannot be interrupted), so the next job starts at once on a fresh worker
+     * instead of queueing behind the abandoned one, and its copy of the pixels is freed.
+     */
+    cancel() { gen++; current?.cancel(); },
   };
 }
 
@@ -102,3 +152,5 @@ export function detectShotAsync(frames, W, H, ball, opts = {}) {
   }
   return client.run(frames, W, H, ball, opts);
 }
+/** Abandon any detection in flight (see makeDetectClient().cancel). */
+export function cancelDetect() { client?.cancel(); }

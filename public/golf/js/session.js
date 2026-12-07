@@ -17,7 +17,8 @@ const BAD = new Set(['top', 'fat', 'shank']);
 export function sessionStart(stored, shots, now = Date.now()) {
   const range = shots.filter((s) => s.roundId == null && s.ts <= now).map((s) => s.ts).sort((a, b) => a - b);
   if (stored) {
-    const last = Math.max(stored, ...range.filter((t) => t >= stored));
+    let last = stored; // a loop, not Math.max(...range): spreading a long history can overflow the stack
+    for (const t of range) if (t > last) last = t;
     return now - last > SESSION_IDLE_MS ? now : stored;
   }
   if (!range.length || now - range[range.length - 1] > SESSION_IDLE_MS) return now;

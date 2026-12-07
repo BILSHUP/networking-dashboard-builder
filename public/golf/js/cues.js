@@ -15,9 +15,16 @@ function audio() {
   try { ac = new A(); } catch { ac = null; }
   return ac;
 }
-// unlock on the first tap so later cues (fired from camera callbacks, not gestures) can play
+// Unlock on the first tap so later cues (fired from camera callbacks, not gestures) can play -- but only
+// once sound is wanted: with cues off (or vibration only) no AudioContext is ever created.
+let soundWanted = () => false;
+/** Tell the cue module whether sound cues are on (a function, read at each tap). */
+export function setSoundWanted(fn) { soundWanted = typeof fn === 'function' ? fn : () => !!fn; }
 if (typeof window !== 'undefined') {
-  const unlock = () => { const a = audio(); a?.resume?.(); window.removeEventListener('pointerdown', unlock, true); };
+  const unlock = () => {
+    if (!soundWanted()) return; // keep listening: the player may turn sound on later
+    const a = audio(); a?.resume?.(); window.removeEventListener('pointerdown', unlock, true);
+  };
   window.addEventListener('pointerdown', unlock, true);
 }
 

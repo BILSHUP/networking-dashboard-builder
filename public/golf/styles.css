@@ -116,3 +116,13 @@ table.sess tr.flash td { animation: rowflash 2.4s ease-out 1; } table.sess tr.fl
 .list > [role=button] { min-height: 44px; }
 #upd { position: fixed; left: 50%; transform: translateX(-50%); top: calc(8px + var(--safe-t)); z-index: 2500; box-shadow: 0 4px 16px #000a; }
 input[type=text], input[type=number], input[type=search], select { min-height: 44px; }
+/* round 3: review keeps Save in reach (sticky bar), secondary numbers fold away; compact toasts clear of it */
+.card.review { padding-bottom: 0; }
+.savebar { position: sticky; bottom: -12px; z-index: 3; gap: 8px; margin: 12px -14px 0; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; box-shadow: 0 -6px 14px -8px #000a; }
+.savebar .btn { min-height: 48px; }
+details.more { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+details.more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 600; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: '＋'; color: var(--mut); font-size: 18px; } details.more[open] > summary::after { content: '−'; }
+#toast { font-size: 14px; padding: 7px 12px; max-width: min(80vw, 420px); bottom: calc(68px + var(--safe-b)); }
+body:has(.view:not([hidden]) .savebar) #toast { bottom: calc(140px + var(--safe-b)); }
