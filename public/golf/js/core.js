@@ -4,6 +4,7 @@ import { airDensity, typicalLaunch, MPH, YD } from './physics.js';
 import { predict, strength, clubStats } from './learn.js';
 import { dist, bearing, offset, decompose } from './geo.js';
 import * as courseApi from './course.js';
+import { trustedLabel } from './calib.js';
 
 export const S = load();
 export const persist = () => save(S);
@@ -150,7 +151,7 @@ export function addShot(o) {
   const pos = curPos();
   if (r && h) {
     const prev = holeShots(r, h.n).pop();
-    if (prev && prev.start && pos && pos.src === 'gps' && dist(pos, prev.start) > 8 && (!prev.actual || prev.actual.src !== 'gps')) setActual(prev, pos, 'gps');
+    if (prev && prev.start && pos && pos.src === 'gps' && dist(pos, prev.start) > 8 && (!prev.actual || (prev.actual.src !== 'gps' && !trustedLabel(prev.actual)))) setActual(prev, pos, 'gps');
   }
   const start = pos ? { lat: pos.lat, lng: pos.lng } : null;
   const aim = start && h?.pin ? bearing(start, h.pin) : null;

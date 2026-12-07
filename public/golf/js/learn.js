@@ -112,16 +112,26 @@ export function expected(state, club, env) {
  * Per-club values are shrunk toward the global value, the global toward "no correction".
  */
 export function corrections(state, clubId) {
-  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded);
-  const calc = (list, k, d0, a0) => {
-    const d = list.map((s) => clamp(s.actual.total / Math.max(1, s.raw.total), 0.6, 1.6));
-    const a = list.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
-    const n = list.length;
-    return { distRatio: (median(d) * n + d0 * k) / (n + k), angBias: (median(a) * n + a0 * k) / (n + k), n };
+  const none = { distRatio: 1, carryRatio: 1, angBias: 0, n: 0, nDist: 0, nDir: 0, off: true };
+  if (state.settings?.useCorrections === false) return clubId ? { ...none, global: none } : none;
+  const since = state.settings?.corrSince || 0;
+  const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded && s.ts >= since);
+  // labels from in-app calibration can carry a distance, a direction, or both
+  const distRow = (s) => s.actual.distKnown !== false, dirRow = (s) => s.actual.dirKnown !== false;
+  const ratio = (s) => (s.actual.totalFrom === 'carry' && s.actual.carry > 0 && s.raw.carry > 0 ? s.actual.carry / s.raw.carry : s.actual.total / Math.max(1, s.raw.total));
+  const calc = (list, k, d0, c0, a0) => {
+    const dl = list.filter(distRow), al = list.filter(dirRow), cl = dl.filter((s) => s.actual.carry > 0 && s.raw.carry > 0);
+    const d = dl.map((s) => clamp(ratio(s), 0.6, 1.6));
+    const c = cl.map((s) => clamp(s.actual.carry / s.raw.carry, 0.6, 1.6));
+    const a = al.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
+    const distRatio = (median(d) * d.length + d0 * k) / (d.length + k);
+    // carry follows the measured carries when there are some, else the overall distance correction
+    const carryRatio = (median(c) * c.length + (c.length ? c0 : distRatio) * k) / (c.length + k);
+    return { distRatio, carryRatio, angBias: (median(a) * a.length + a0 * k) / (a.length + k), n: list.length, nDist: d.length, nDir: a.length };
   };
-  const g = calc(rows, 5, 1, 0);
+  const g = calc(rows, 5, 1, 1, 0);
   if (!clubId) return g;
-  const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.angBias);
+  const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.carryRatio, g.angBias);
   return { ...c, global: g };
 }
 
@@ -140,7 +150,7 @@ export function predict(state, club, launch, env, tags = {}) {
     const total = sim.total * cor.distRatio;
     const conf = clamp(cor.n / 8, 0, 1); // more confirmed shots -> tighter ellipse
     return {
-      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: sim.carry * cor.distRatio,
+      total: total * Math.cos(ang), lateral: total * Math.sin(ang), carry: sim.carry * cor.carryRatio,
       sdAlong: Math.max(4, total * (0.1 - 0.04 * conf)), sdLat: Math.max(4, total * (0.09 - 0.03 * conf)),
       raw: { total: sim.total, lateral: sim.totalLateral, carry: sim.carry }, sim, cor,
     };

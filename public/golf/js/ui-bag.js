@@ -3,6 +3,7 @@ import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, 
 import { clubStats, expected, recommend, corrections, accuracy, strength } from './learn.js';
 import { insights } from './tips.js';
 import { shotSheet } from './ui-play.js';
+import { labelledShots, downloadLabelled } from './calib.js';
 
 // ---- Bag --------------------------------------------------------------------
 export function renderBag() {
@@ -93,6 +94,29 @@ export function renderInsights() {
 }
 
 // ---- Setup ------------------------------------------------------------------
+// ---- Calibration: marked landings -> corrections + exportable test data ----------
+function calibCard() {
+  const s = S.settings, all = labelledShots(S), cam = labelledShots(S, { cameraOnly: true }), cor = corrections(S);
+  const since = s.corrSince ? cam.filter((x) => x.ts >= s.corrSince).length : cam.length;
+  const sgn = (x) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1);
+  const rounds = S.rounds.filter((r) => all.some((x) => x.roundId === r.id)).sort((a, b) => b.ts - a.ts);
+  return `<div class="card"><h2>Calibration</h2>
+    <p class="mut small">After tracking a shot, mark where it really landed (Track → <i>Where did it really go?</i>). ${cam.length} tracked shot${cam.length === 1 ? '' : 's'} marked so far${s.corrSince ? `, ${since} since you last reset` : ''}.</p>
+    <label class="f"><span>Use my marked shots to adjust tracker estimates</span><select id="useCor"><option value="1" ${s.useCorrections !== false ? 'selected' : ''}>On</option><option value="0" ${s.useCorrections === false ? 'selected' : ''}>Off — show what the tracker measured</option></select></label>
+    ${s.useCorrections !== false && cor.n ? `<p class="small">Right now: distance ×${cor.distRatio.toFixed(2)}, carry ×${cor.carryRatio.toFixed(2)}, direction ${sgn(cor.angBias)}° (+ right). Each club also learns its own.</p>` : ''}
+    <div class="row wrap" style="margin-top:6px"><button class="btn" id="lblj" ${all.length ? '' : 'disabled'}>Export marked shots (JSON)</button><button class="btn" id="lblc" ${all.length ? '' : 'disabled'}>Spreadsheet (CSV)</button>${cam.length ? '<button class="btn" id="corReset">Reset corrections</button>' : ''}</div>
+    ${rounds.length ? `<label class="f" style="margin-top:8px"><span>Or export one round</span><select id="lblr"><option value="">Choose a round…</option>${rounds.map((r) => `<option value="${r.id}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select></label>` : ''}
+    <p class="mut small">The export holds the camera setup, your taps, the tracked points and the real landing for each shot (${all.length} in total), so the tracker can be re-tested against your own shots.</p></div>`;
+}
+function wireCalib(v) {
+  const s = S.settings, ex = (opts) => { const n = downloadLabelled(S, opts); toast(n ? `Exported ${n} shot${n === 1 ? '' : 's'}` : 'No marked shots to export'); };
+  $('#useCor', v).onchange = (e) => { s.useCorrections = e.target.value === '1'; changed(); };
+  const j = $('#lblj', v); if (j) j.onclick = () => ex({ format: 'json' });
+  const c = $('#lblc', v); if (c) c.onclick = () => ex({ format: 'csv' });
+  const r = $('#lblr', v); if (r) r.onchange = () => { if (r.value) ex({ roundId: r.value, format: 'json' }); r.value = ''; };
+  const z = $('#corReset', v); if (z) z.onclick = () => { if (!confirm('Start the corrections again from now? Your marked shots stay saved and still count for club distances and export.')) return; s.corrSince = Date.now(); changed(); toast('Corrections reset'); };
+}
+
 export function renderSettings() {
   const v = $('#view-settings'), s = S.settings;
   const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([val, n]) => `<option value="${val}" ${String(val) === String(cur) ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
@@ -107,6 +131,7 @@ export function renderSettings() {
     <label class="f"><span>Lens height above ground (m)</span><input type="number" id="camHeight" value="${s.camHeight}" min="0.05" max="3" step="0.05"></label>
     <label class="f"><span>Lens</span>${sel('eqFocal', [[13, 'Ultra-wide (0.5×)'], [24, 'Main, wide (24 mm)'], [26, 'Main (1×, 26 mm)'], [52, '2× tele'], [77, '3× tele']], s.eqFocal)}</label>
     <label class="f"><span>Analysis detail</span>${sel('procLong', [[640, 'Fast'], [960, 'Balanced'], [1280, 'Detailed (newer phones)']], s.procLong)}</label></div></div>
+  ${calibCard()}
   <div class="card"><h2>Your data</h2><p class="mut small">Everything is stored on this device only. ${S.shots.length} shots, ${S.rounds.length} rounds.</p>
     <div class="row wrap"><button class="btn" id="exp">Export backup</button><button class="btn" id="imp">Import backup</button><button class="btn bad" id="reset">Erase everything</button></div><input type="file" id="impf" accept="application/json" hidden></div>
   <p class="mut small center">Maps: Esri World Imagery · Course data © OpenStreetMap contributors · Weather: Open-Meteo</p>`;
@@ -115,6 +140,7 @@ export function renderSettings() {
   bind('useGps', (x) => { s.useGps = x === '1'; if (s.useGps) startGps(); else stopGps(); });
   bind('camDist', (x) => (s.camDist = Math.min(15, Math.max(1, parseFloat(x) || 3)))); bind('camHeight', (x) => (s.camHeight = Math.min(3, Math.max(0.05, parseFloat(x) || 1))));
   bind('eqFocal', (x) => (s.eqFocal = +x)); bind('procLong', (x) => (s.procLong = +x));
+  wireCalib(v);
   $('#exp', v).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `caddie-cam-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
   $('#imp', v).onclick = () => $('#impf', v).click();
   $('#impf', v).onchange = async (e) => {
