@@ -15,6 +15,8 @@
 //   --oracle-spin  give the predictor the radar spin (diagnostic: separates spin from aero error)
 //   --points N     use only the launch point + first N checkpoints (1..4, default 4)
 //   --noise M      add seeded Gaussian noise (M metres, each axis) to the checkpoints, like a noisy camera track
+//   --tell-noise   pass the noise level to the predictor (default: it has to estimate it from the fit)
+//   --by-shot      use the older per-shot hash split (rounds 1-2) instead of the per-day split
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,15 +39,29 @@ export async function loadShots(path = DEFAULT_CSV) {
   }
   const [head, ...rows] = readFileSync(path, 'utf8').trim().split(/\r?\n/);
   const cols = head.split(',');
-  return rows.map((line) => {
+  const shots = rows.map((line) => {
     const v = line.split(','), r = {};
     cols.forEach((c, i) => { r[c] = c === 'track_id' ? v[i] : Number(v[i]); });
     return r;
   });
+  const days = [...new Set(shots.map(day))].sort();
+  testDays = new Set(days.filter((_, i) => i % 3 === 2));
+  return shots;
 }
 
-/** Deterministic split: ~30% of shots (by hash of track_id) are held out for testing. */
-export const isTest = (id) => createHash('sha1').update(id).digest()[0] < 77;
+/**
+ * Held-out test split, grouped by range day so that a day's wind and air density never sits on both sides:
+ * the shots are from 11 days; every third day in date order (3 days, 178 shots, ~36%) is test.
+ * isTest takes a shot row. The older per-shot hash split (used for rounds 1-2) is isTestByShot.
+ */
+const day = (s) => new Date(s.launch_time * 1000).toISOString().slice(0, 10);
+let testDays = null;
+export function isTest(s) {
+  if (typeof s === 'string') throw new Error('isTest now takes the shot row, not its id');
+  if (!testDays) throw new Error('call loadShots() first');
+  return testDays.has(day(s));
+}
+export const isTestByShot = (s) => createHash('sha1').update(s.track_id).digest()[0] < 77;
 
 /**
  * Put a shot in the predictor's frame: origin under the ball, x along the early-track heading
@@ -97,16 +113,17 @@ function gauss(seed) {
   return () => Math.sqrt(-2 * Math.log(u() + 1e-12)) * Math.cos(2 * Math.PI * u());
 }
 
-export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv, extra = {}, noise = 0 } = {}) {
+export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv, extra = {}, noise = 0, byShot = false, tellNoise = false } = {}) {
   const rnd = gauss(12345);
   const mod = await import(module ? pathToFileURL(resolve(module)).href : '../public/golf/js/landing.js');
-  const shots = (await loadShots(csv)).filter((s) => split === 'all' || (split === 'test') === isTest(s.track_id));
+  const all = await loadShots(csv), held = byShot ? isTestByShot : isTest;
+  const shots = all.filter((s) => split === 'all' || (split === 'test') === held(s));
   const rows = [];
   for (const s of shots) {
     const f = toFrame(s, points);
     if (noise) for (const p of f.track.slice(1)) { p.x += noise * rnd(); p.y += noise * rnd(); p.z += noise * rnd(); }
-    // the predictor is told roughly how noisy the track is, as the app would be (radar ~0.3 m)
-    const o = { ground: f.landing.z, rho: RHO, sigma: Math.max(0.3, noise), ...extra };
+    // by default the predictor is NOT told the noise level (it must estimate it); --tell-noise passes it
+    const o = { ground: f.landing.z, rho: RHO, ...(tellNoise ? { sigma: Math.max(0.3, noise) } : {}), ...extra };
     if (oracleSpin) o.spinPrior = () => f.spin;
     const p = mod.predictLanding(f.track, o);
     rows.push({ id: s.track_id, ...landingError(p.x, p.y, f.landing), pred: { x: p.x, y: p.y, hang: p.hang }, rms: p.rms, spin: f.spin, hang: f.landing.t });
@@ -114,9 +131,9 @@ export async function score({ split = 'test', module, oracleSpin = false, points
   return { split, summary: summarize(rows), rows };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const t0 = Date.now();
-  const r = await score({ split: opt('--split', 'test'), module: opt('--module'), oracleSpin: flag('--oracle-spin'), points: Number(opt('--points', 4)), csv: opt('--csv'), noise: Number(opt('--noise', 0)) });
+  const r = await score({ split: opt('--split', 'test'), module: opt('--module'), oracleSpin: flag('--oracle-spin'), points: Number(opt('--points', 4)), csv: opt('--csv'), noise: Number(opt('--noise', 0)), byShot: flag('--by-shot'), tellNoise: flag('--tell-noise') });
   const s = r.summary, f = (x) => x.toFixed(1).padStart(6);
   console.log(`Landing prediction vs radar — split=${r.split}, ${s.n} shots, ${opt('--points', 4)} checkpoints${opt('--noise') ? `, noise ${opt('--noise')} m` : ''}${flag('--oracle-spin') ? ', ORACLE spin' : ''} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   console.log(`  carry error (m): bias ${f(s.carry.bias)}  MAE ${f(s.carry.mae)}  RMSE ${f(s.carry.rmse)}  P90 ${f(s.carry.p90)}  within 5%: ${(s.carry.within5pct * 100).toFixed(0)}%`);

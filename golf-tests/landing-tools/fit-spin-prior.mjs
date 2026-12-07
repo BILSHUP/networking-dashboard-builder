@@ -2,7 +2,7 @@
 import { loadShots, isTest } from '../landing-score.mjs';
 const sh=(await loadShots());
 const feat=s=>{const vh=Math.hypot(s.launch_vx,s.launch_vy),v=Math.hypot(vh,s.launch_vz),vla=Math.atan2(s.launch_vz,vh)*180/Math.PI;return [1,v/50,vla/20]};
-const tr=sh.filter(s=>!isTest(s.track_id)),te=sh.filter(s=>isTest(s.track_id));
+const tr=sh.filter(s=>!isTest(s)),te=sh.filter(s=>isTest(s));
 // least squares on log spin
 const X=tr.map(feat),y=tr.map(s=>Math.log(s.launch_spin_rate));const k=3;
 const A=Array.from({length:k},()=>Array(k).fill(0)),b=Array(k).fill(0);

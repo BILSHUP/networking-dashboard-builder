@@ -5,7 +5,7 @@ import { nelderMead } from '../../public/golf/js/fit.js';
 // Usage: node golf-tests/landing-tools/calibrate-aero.mjs [rho=1.17]
 const rho = Number(process.argv[2]||1.17);
 const split='train'; // tuning never touches the held-out test split
-const shots=(await loadShots()).filter(s=>(split==='test')===isTest(s.track_id));
+const shots=(await loadShots()).filter(s=>(split==='test')===isTest(s));
 const prep=shots.map(s=>{const vh=Math.hypot(s.launch_vx,s.launch_vy);const v=Math.hypot(vh,s.launch_vz);
  const d=(x,y)=>Math.hypot(x-s.launch_x,y-s.launch_y);
  const cps=[1,2,3,4].map(k=>({t:s[`cp${k}_t`],d:d(s[`cp${k}_x`],s[`cp${k}_y`]),z:s[`cp${k}_z`]-s.landing_z}));
