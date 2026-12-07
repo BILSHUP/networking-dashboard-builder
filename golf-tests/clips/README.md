@@ -64,3 +64,10 @@ No clips of your own yet? `npm run golf:sample-clips` writes two synthetic but m
   shutters, JPEG and H.264 compression (needs ffmpeg), low light, and everything at once. `--seeds N`,
   `--seed-base 301` (fresh seeds: a check against tuning to the default ones), `--json out.json`.
 - `npm run test:golf` — unit tests, including the realistic-footage cases and the hard cases it already handles.
+- `node golf-tests/bench-motion.mjs [--seeds 3] [--hard]` — the same for a moving camera: heavy shake, pans,
+  a sideways dolly (parallax), roll + zoom, walking; `--hard` adds rolling shutter, whip pans, strong
+  zoom/roll, flat grass, 30 fps and a faint ball. The ms column is detector time only.
+
+Expected ball positions in a clip's `expect.track` are where the ball is in that frame's own picture (what
+you see when checking by eye). With a moving camera that differs from the detector's internal coordinates
+(the first frame's pixels); the check accounts for it.

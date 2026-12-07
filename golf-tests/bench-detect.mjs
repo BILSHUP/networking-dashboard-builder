@@ -62,12 +62,13 @@ export function runScenario(name, o, view = 'dtl', seed = 5) {
   const truth = { ballSpeed: 50, vla: 19, hla: view === 'dtl' ? 3 : 0, spin: 5500, spinAxis: 0 };
   const fps = o.fps ?? (view === 'dtl' ? 60 : 120);
   const clip = renderReal(cam, truth, { ball, fps, seed, ballR: view === 'dtl' ? 3 : 2.2, ...o, fps });
+  const t0 = Date.now();
   const d = detectShot(clip.frames, W, H, ball, { view, hand: 'R', ballR: o.ballR ?? 3 });
   // frames after the impact where the ball is somewhere in the picture (what a perfect tracker could report)
   const iImp = clip.frames.findIndex((fr) => fr.t >= clip.impact / fps - 1e-9);
   let truthN = 0;
   for (let k = iImp; k < Math.min(clip.frames.length, iImp + 90); k++) { const q = clip.truthPts[k]; if (q && !clip.hidden[k] && q[0] >= 0 && q[1] >= 0 && q[0] < W && q[1] < H) truthN++; }
-  const row = { name, view, seed, impactOk: false, n: 0, onBall: 0, truthN, dVla: NaN, dHla: NaN };
+  const row = { name, view, seed, impactOk: false, n: 0, onBall: 0, truthN, dVla: NaN, dHla: NaN, ms: Date.now() - t0 };
   if (d.error) return row;
   // impact frame index in the deduped/raw stream: compare times rather than indices
   const tImp = clip.frames[d.impact].t, tTrue = clip.frames[iImp]?.t ?? clip.impact / fps;

@@ -105,7 +105,8 @@ async function extract() {
 function landTap(e) {
   if (!T.landMode) return;
   const r = e.currentTarget.getBoundingClientRect();
-  T.land = [((e.clientX - r.left) / r.width) * T.W, ((e.clientY - r.top) / r.height) * T.H];
+  const p = [((e.clientX - r.left) / r.width) * T.W, ((e.clientY - r.top) / r.height) * T.H];
+  T.land = T.det?.toRef ? T.det.toRef(T.idx, p[0], p[1]) : p; // kept in the first frame's pixels, like the track
   draw(); controls();
   // check the spot right away, while the golfer is still looking at the video
   const { err, warn } = readLabel(), msg = $('#landmsg', view());
@@ -124,7 +125,9 @@ function tap(e) {
     const base = T.det.impact != null ? T.det.impact : 1;
     if (T.idx < base) return toast('Step forward to a frame after impact, then tap the ball.');
     T.obs = T.obs.filter((o) => o.frame !== T.idx);
-    T.obs.push({ t: T.frames[T.idx].t - T.det.tStill, u: p[0], v: p[1], frame: T.idx, manual: true });
+    // the fit works in the first frame's pixels; on a moving camera the tap is in this frame's own pixels
+    const q = T.det.toRef ? T.det.toRef(T.idx, p[0], p[1]) : p;
+    T.obs.push({ t: T.frames[T.idx].t - T.det.tStill, u: q[0], v: q[1], x: p[0], y: p[1], frame: T.idx, manual: true });
     T.obs.sort((a, b) => a.frame - b.frame);
     stopPlay(); refit({ keepEdit: true });
   }
@@ -383,7 +386,9 @@ function replay() {
 }
 
 function drawTracer(g, u) {
-  const pts = T.path, tau = T.tau, col = S.settings.tracer || TRACER_COLORS[0];
+  // the path is in the first frame's pixels: on a moving camera, draw it where it falls in the frame on screen
+  const m = T.det?.fromRef, pts = m && T.path ? T.path.map((p) => [...m(T.idx, p[0], p[1]), ...p.slice(2)]) : T.path;
+  const tau = T.tau, col = S.settings.tracer || TRACER_COLORS[0];
   if (!pts || pts.length < 2 || tau <= 0) return;
   // points flown so far, with the head interpolated between simulation steps
   const P = [];
@@ -461,19 +466,22 @@ function draw() {
   }
   if (review) {
     if (T.res && T.cam && T.path) { drawTracer(g, u); if (!T.edit && !T.landMode) drawStats(g, u); }
+    // tracked points, the fitted path and the landing marks live in the first frame's pixels: draw them where
+    // they fall in the frame on screen (they differ when the camera moved)
+    const scr = (u, v) => (T.det?.fromRef ? T.det.fromRef(T.idx, u, v) : [u, v]);
     if (T.showC && T.det?.cands) { // what the detector saw in this frame: boxes = moving things it considered
       const k0 = T.det.candFrames ? T.det.candFrames.indexOf(T.idx) : T.idx - T.det.impact;
       g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 1 * k;
       for (const b of T.det.cands[k0] || []) g.strokeRect(b.x - b.w / 2 - 2, b.y - b.h / 2 - 2, b.w + 4, b.h + 4);
       g.lineWidth = 2 * k;
     }
-    if (T.edit || T.landMode) for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
+    if (T.edit || T.landMode) for (const o of T.obs) { const q = scr(o.u, o.v); g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(q[0], q[1], (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
     if (T.landMode && T.land && T.res && T.cam) { // after the golfer's own tap: where the app thought it came down, for comparison
-      const P = T.res.pred, q = P ? landingPixel(T.cam, P.carry, (P.lateral * P.carry) / Math.max(1, P.total)) : null;
+      const P = T.res.pred, q0 = P ? landingPixel(T.cam, P.carry, (P.lateral * P.carry) / Math.max(1, P.total)) : null, q = q0 && scr(q0[0], q0[1]);
       if (q && q[0] > -50 && q[0] < T.W + 50 && q[1] > -50 && q[1] < T.H + 50) { g.globalAlpha = 0.7; g.strokeStyle = '#ffc24d'; g.setLineDash([3 * k, 3 * k]); g.beginPath(); g.arc(q[0], q[1], 6 * k, 0, 7); g.stroke(); g.setLineDash([]); g.fillStyle = '#ffc24d'; g.font = `600 ${14 * k}px sans-serif`; g.fillText("app's guess", q[0] + 9 * k, q[1] + 16 * k); g.globalAlpha = 1; }
     }
     if (T.land && (T.landMode || T.step === 'review')) { // the golfer's landing mark: a pin
-      const [x, y] = T.land, up = y > 32 * k ? -1 : 1; g.strokeStyle = '#fff'; g.fillStyle = '#ff5a4d'; g.lineWidth = 2 * k;
+      const [x, y] = scr(T.land[0], T.land[1]), up = y > 32 * k ? -1 : 1; g.strokeStyle = '#fff'; g.fillStyle = '#ff5a4d'; g.lineWidth = 2 * k;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + up * 22 * k); g.stroke(); g.beginPath(); g.arc(x, y + up * 22 * k, 6 * k, 0, 7); g.fill(); g.stroke();
       g.beginPath(); g.ellipse(x, y, 7 * k, 3 * k, 0, 0, 7); g.stroke();
     }

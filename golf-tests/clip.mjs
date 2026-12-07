@@ -37,7 +37,7 @@ function need(bin) {
   if (r.error) { console.error(`${bin} not found. Install ffmpeg (https://ffmpeg.org/download.html) and make sure ${bin} is on PATH.`); process.exit(2); }
 }
 
-function probe(file) {
+export function probe(file) {
   const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,avg_frame_rate,duration:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', file], { encoding: 'utf8' });
   if (r.status) throw new Error('ffprobe failed: ' + r.stderr);
   const s = JSON.parse(r.stdout).streams[0];
@@ -52,7 +52,7 @@ function probe(file) {
 function procSize(vw, vh, long = 960) { const s = Math.min(1, long / Math.max(vw, vh)); return { W: Math.round((vw * s) / 2) * 2, H: Math.round((vh * s) / 2) * 2 }; }
 
 /** Decode to greyscale frames at processing size, with each frame's real presentation time. */
-function readFrames(file, { start = 0, dur = 3, proc = 960, slowmo = 1, info }) {
+export function readFrames(file, { start = 0, dur = 3, proc = 960, slowmo = 1, info }) {
   const { W, H } = procSize(info.w, info.h, proc);
   const r = spawnSync('ffmpeg', ['-v', 'info', '-nostats', '-ss', String(start), '-t', String(dur), '-i', file,
     '-vf', `scale=${W}:${H}:flags=area,showinfo,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
@@ -93,7 +93,7 @@ async function writeMp4(file, frames, W, H, det, ball) {
     ring(img, W, H, ball[0], ball[1], 9, [98, 224, 122]);
     const k = det.candFrames ? det.candFrames.indexOf(i) : -1;
     if (k >= 0) for (const b of det.cands[k]) box(img, W, H, b, [90, 170, 255]);
-    for (const o of det.obs) if (o.frame <= i) dot(img, W, H, o.u, o.v, o.frame === i ? 4 : 2, o.frame === i ? [255, 255, 255] : [255, 90, 77]);
+    for (const o of det.obs) if (o.frame <= i) dot(img, W, H, o.x ?? o.u, o.y ?? o.v, o.frame === i ? 4 : 2, o.frame === i ? [255, 255, 255] : [255, 90, 77]);
     if (i === det.impact) for (let y = 0; y < 6; y++) for (let x = 0; x < W; x++) { const q = (y * W + x) * 3; img[q] = 255; img[q + 1] = 194; img[q + 2] = 77; }
     if (!p.stdin.write(img)) await new Promise((r) => p.stdin.once('drain', r));
   }
@@ -115,7 +115,7 @@ export async function runClip(spec, { out, quiet, video = true } = {}) {
   const ms = Date.now() - t0;
   const res = { name: spec.name, frames: frames.length, size: [W, H], fps: info.fps, ms, error: det.error || null };
   if (!det.error) {
-    Object.assign(res, { impact: det.impact, quality: det.quality, track: det.obs.map((o) => [o.frame, +o.u.toFixed(1), +o.v.toFixed(1), +o.t.toFixed(4)]) });
+    Object.assign(res, { impact: det.impact, quality: det.quality, track: det.obs.map((o) => [o.frame, +o.u.toFixed(1), +o.v.toFixed(1), +o.t.toFixed(4), +(o.x ?? o.u).toFixed(1), +(o.y ?? o.v).toFixed(1)]) });
     if (det.obs.length >= 3) {
       const cam = makeCamera({ view, hand, f, W, H, dist: camDist, height: camHeight, ball, target });
       const club = spec.club || { type: 'iron', loft: 32 };
@@ -156,7 +156,9 @@ export function check(res, ex = {}) {
   if (ex.track) {
     const tol = ex.tolPx ?? 4, got = new Map(res.track.map((p) => [p[0], p]));
     let hit = 0;
-    for (const [fr, u, v] of ex.track) { const p = got.get(fr); if (p && Math.hypot(p[1] - u, p[2] - v) <= tol) hit++; }
+    // expected positions are where the ball is in that frame's own picture (what you see when checking by
+    // eye), so compare with the image coordinates (track[4..5]; same as u,v when the camera is still)
+    for (const [fr, u, v] of ex.track) { const p = got.get(fr); if (p && Math.hypot((p[4] ?? p[1]) - u, (p[5] ?? p[2]) - v) <= tol) hit++; }
     const need = Math.ceil((ex.minMatch ?? 0.8) * ex.track.length);
     if (hit < need) bad.push(`${hit}/${ex.track.length} expected ball positions matched within ${tol}px (need ${need})`);
   }
@@ -226,7 +228,7 @@ async function main() {
 }
 function expectFrom(res) {
   if (res.error) return {};
-  return { impact: res.impact, minPoints: Math.max(3, Math.floor(res.track.length * 0.8)), track: res.track.map((p) => p.slice(0, 3)) };
+  return { impact: res.impact, minPoints: Math.max(3, Math.floor(res.track.length * 0.8)), track: res.track.map((p) => [p[0], p[4] ?? p[1], p[5] ?? p[2]]) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e.message || e); process.exit(1); });
