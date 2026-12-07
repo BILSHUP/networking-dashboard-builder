@@ -284,6 +284,10 @@ export function candidates(frames, i, W, H, o = {}) {
   const T = o.threshold ?? Math.max(7, 3.8 * sig), TL = Math.max(4, T * 0.5);
   // edges leave residue after sub-pixel alignment / compression: demand more contrast on strong edges
   const edgeK = (shP || shN) ? 0.45 : 0.15;
+  // o.noiseMap: per 8x8 block, how strongly that spot "flickers" on its own before the swing (leaves in the
+  // wind, compression blocks that keep changing, parallax edges). A blob there must beat that level.
+  // o.collect: instead of finding blobs, record each block's strongest response into this array.
+  const nm = o.noiseMap, coll = o.collect, bw = (W + 7) >> 3;
   const mask = new Float32Array(W * H), seed = new Uint8Array(W * H);
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const k = y * W + x;
@@ -294,10 +298,14 @@ export function candidates(frames, i, W, H, o = {}) {
     if (a > TL && b > TL) m = Math.min(a, b); else if (a < -TL && b < -TL) m = Math.min(-a, -b); else continue;
     const ge = Math.max(Math.abs(p[k + 1] - p[k - 1]) + Math.abs(p[k + W] - p[k - W]), Math.abs(nx[k + 1] - nx[k - 1]) + Math.abs(nx[k + W] - nx[k - W])) * 0.5;
     m -= edgeK * ge;
-    if (m <= TL) continue;
+    if (coll) { const bi = (y >> 3) * bw + (x >> 3); if (m > coll[bi]) coll[bi] = m; continue; }
+    let t = T, tl = TL;
+    if (nm) { const lv = nm[(y >> 3) * bw + (x >> 3)] * 1.15; if (lv > t) { t = lv; tl = Math.max(TL, lv * 0.5); } }
+    if (m <= tl) continue;
     mask[k] = m;
-    if (m > T) seed[k] = 1;
+    if (m > t) seed[k] = 1;
   }
+  if (coll) return [];
   // hysteresis connected components: a blob needs at least one strong pixel, grows through weak ones
   let blobs = [];
   const stack = [];
@@ -324,8 +332,51 @@ export function candidates(frames, i, W, H, o = {}) {
   }
   if (blobs.length > 1 && blobs.length < 600) blobs = mergeNear(blobs, o.mergeGap ?? 3);
   blobs = blobs.filter((b) => b.area >= minArea && b.area <= maxArea);
+  // clutter (compression blocks flickering, grain): when a frame throws up many weak specks, keep only the
+  // ones that clearly stand out from the typical speck. A ball, even a faint far one, is several times stronger.
+  if (blobs.length > (o.clutterN ?? 60)) {
+    const sws = blobs.map((b) => b.sw).sort((a, b) => a - b), typical = sws[sws.length >> 1];
+    blobs = blobs.filter((b) => b.sw >= 3 * typical);
+  }
   if (blobs.length > maxBlobs) blobs = blobs.sort((a, b) => b.sw - a.sw).slice(0, maxBlobs);
   return blobs.map((b) => ({ x: b.x, y: b.y, area: b.area, w: b.w, h: b.h, c: b.sw / b.area }));
+}
+
+const inv = (s) => ({ dx: -s.dx, dy: -s.dy, gain: 1 / s.gain });
+
+/** Per-frame sensor noise (sigma, grey levels): the smallest robust frame-to-frame difference among a few early pairs. */
+function frameNoise(frames, W, H) {
+  let best = Infinity;
+  for (let i = 1; i < Math.min(frames.length, 5); i++) best = Math.min(best, diffSigma(frames[i].g, frames[i - 1].g, W, H, { dx: 0, dy: 0, gain: 1 }));
+  return best / Math.SQRT2;
+}
+
+/** 3x3 box filter (separable, edges clamped) into a new Uint8Array. */
+function box3(g, W, H) {
+  const t = new Uint16Array(W * H), out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const r = y * W; for (let x = 0; x < W; x++) t[r + x] = g[r + Math.max(0, x - 1)] + g[r + x] + g[r + Math.min(W - 1, x + 1)]; }
+  for (let y = 0; y < H; y++) { const a = Math.max(0, y - 1) * W, b = y * W, c = Math.min(H - 1, y + 1) * W; for (let x = 0; x < W; x++) out[b + x] = (t[a + x] + t[b + x] + t[c + x] + 4) / 9; }
+  return out;
+}
+
+/**
+ * Block map (8x8) of the strongest "fast small thing" response each spot produces before the impact, the
+ * second-highest over a few pre-impact frames so a club passing once does not count. null if too few frames.
+ */
+function noiseMap(frames, W, H, from, iA, rel, invf) {
+  const idx = []; for (let i = Math.max(1, from); i <= iA - 2; i++) idx.push(i);
+  if (idx.length < 3) return null;
+  const pick = idx.length <= 6 ? idx : Array.from({ length: 6 }, (_, j) => idx[Math.round((j * (idx.length - 1)) / 5)]);
+  const nb = ((W + 7) >> 3) * ((H + 7) >> 3), maps = pick.map(() => new Float32Array(nb));
+  pick.forEach((i, j) => {
+    const prev = rel[i] ? invf(rel[i]) : undefined, next = rel[i + 1] || undefined;
+    candidates(frames, i, W, H, { prev, next: next && { dx: next.dx, dy: next.dy, gain: next.gain }, collect: maps[j] });
+  });
+  const out = new Float32Array(nb), v = new Float32Array(pick.length);
+  // second-highest over the sampled frames: flicker from compression or wind comes and goes, so a median
+  // misses it, while a club or body passing a given spot shows up in only one or two of these frames
+  for (let b = 0; b < nb; b++) { for (let j = 0; j < pick.length; j++) v[j] = maps[j][b]; v.sort(); out[b] = v[v.length - 2]; }
+  return out;
 }
 
 /** A blurred ball breaks into fragments along its streak; join same-sign blobs whose boxes nearly touch. */
@@ -354,8 +405,8 @@ function mergeNear(blobs, gap) {
  * o.dirOk(dx,dy) restricts the first move (e.g. "toward the target and not downward").
  */
 export function linkTrack(cands, times, ball, tStill, o = {}) {
-  const minStart = o.minStart ?? 5, dirOk = o.dirOk || (() => true), beamW = 32, maxMiss = o.maxMiss ?? 3;
-  const seedFrames = o.seedFrames ?? 5, maxStart = o.maxStart ?? Infinity;
+  const minStart = o.minStart ?? 5, dirOk = o.dirOk || (() => true), beamW = o.beamW ?? 32, maxMiss = o.maxMiss ?? 3;
+  const seedFrames = o.seedFrames ?? 5, maxStart = o.maxStart ?? Infinity, maxCoast = o.maxCoast ?? 6;
   let beams = [];
   const frames = cands.length;
   // seeds: first sighting within the first few frames after impact
@@ -364,7 +415,7 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
       const dx = c.x - ball[0], dy = c.y - ball[1], d = Math.hypot(dx, dy);
       if (d < minStart || d > maxStart || !dirOk(dx, dy)) continue;
       if (o.W && (c.x < 3 || c.y < 3 || c.x > o.W - 4 || c.y > o.H - 4)) continue; // edge junk, not a ball leaving the tee
-      beams.push({ pts: [{ k, x: c.x, y: c.y, area: c.area }], miss: 0, cost: k * 2, last: k });
+      beams.push({ pts: [{ k, x: c.x, y: c.y, area: c.area }], miss: 0, cost: k * 2, hitCost: k * 2, last: k });
     }
   }
   if (!beams.length) return o.withScore ? { pts: [], score: -Infinity } : [];
@@ -402,9 +453,12 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
           if (along < 0.25 * step) continue;
         }
         const g = loose ? c : streakGroup(cands[k], c, vx, vy, step, o.ballR ?? 3);
-        next.push({ pts: [...P, { k, x: g.x, y: g.y, area: g.area }], miss: 0, cost: b.cost + d / Math.max(4, gate), last: k });
+        const cost = b.cost + d / Math.max(4, gate);
+        next.push({ pts: [...P, { k, x: g.x, y: g.y, area: g.area }], miss: 0, cost, hitCost: cost, last: k });
       }
-      if (b.miss < maxMiss) next.push({ ...b, miss: b.miss + 1, cost: b.cost + 1.5, last: k, coast: true });
+      // an established track (4+ points) may coast longer: the ball can vanish for a few frames in glare,
+      // against a cloud of the same brightness, or under heavy compression, and reappear on the same curve
+      if (b.miss < (P.length >= 4 ? maxCoast : maxMiss)) next.push({ ...b, miss: b.miss + 1, cost: b.cost + 1.5, last: k, coast: true });
       else done.push(b);
     }
     next.sort((p, q) => score(q) - score(p));
@@ -412,9 +466,12 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
     if (!beams.length) break;
   }
   done = done.concat(beams);
-  done.sort((p, q) => score(q) - score(p));
+  // rank finished tracks without the misses after their last point: a track that ran out of coasting
+  // frames is not worse than one that was cut off by the end of the clip
+  const final = (b) => b.pts.length * 3 - (b.hitCost ?? b.cost);
+  done.sort((p, q) => final(q) - final(p));
   const best = done[0];
-  if (o.withScore) return best ? { pts: best.pts, score: score(best) } : { pts: [], score: -Infinity };
+  if (o.withScore) return best ? { pts: best.pts, score: final(best) } : { pts: [], score: -Infinity };
   return best ? best.pts : [];
 }
 
@@ -445,8 +502,13 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   const mb = o.measure === false ? null : measureBall(allFrames[0].g, W, H, ball, Math.max(6, r * 2));
   if (mb) r = Math.max(2, Math.min(r * 1.5, Math.round(mb.r + 0.5)));
   const keep = o.dedupe === false ? allFrames.map((_, i) => i) : dedupe(allFrames, W, H);
-  const frames = keep.map((i) => allFrames[i]);
+  let frames = keep.map((i) => allFrames[i]);
   if (frames.length < 6) return { error: 'too-few-frames' };
+  // grainy footage (dusk, indoor nets, a cheap sensor): a 3x3 box filter cuts the noise ~3x while a ball,
+  // which is a few pixels across, keeps most of its contrast
+  const noise = frameNoise(frames, W, H);
+  const denoised = o.denoise ?? noise > 3.2;
+  if (denoised) frames = frames.map((f) => ({ t: f.t, g: box3(f.g, W, H) }));
   // global shift of every frame relative to the first one, measured directly (no drift from chaining);
   // tiny shifts are snapped to zero so a still tripod shot is treated exactly as still
   const abs = [{ dx: 0, dy: 0 }], rel = [null], mean = frames.map((f) => sampleMean(f.g));
@@ -470,7 +532,9 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   // the next few frames as the impact too and keep whichever gives the most convincing ball flight.
   const iA = imp.index, tries = o.impactIndex != null ? 1 : 4;
   const maxFrames = Math.min(frames.length - iA, (o.maxFrames ?? 90) + tries - 1);
-  const inv = (s) => ({ dx: -s.dx, dy: -s.dy, gain: 1 / s.gain });
+
+  // what each part of the picture does on its own before the ball moves (see candidates' noiseMap)
+  const nmap = o.noiseMap === false ? null : noiseMap(frames, W, H, from, iA, rel, inv);
   const candsAll = [], timesAll = [];
   for (let k = 0; k < maxFrames; k++) {
     const i = iA + k;
@@ -478,8 +542,8 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
     // prev aligned to i: i(x) ≈ gain * prev(x + d) where d = -(shift of i rel. prev)
     const prev = rel[i] ? inv(rel[i]) : undefined, next = rel[i + 1] || undefined;
     candsAll.push(candidates(frames, i, W, H, {
-      threshold: o.threshold, prev, next: next && { dx: next.dx, dy: next.dy, gain: next.gain },
-      maxArea: o.maxArea ?? Math.max(400, r * r * 60), mergeGap: Math.max(4, Math.round(r * 2.5)),
+      threshold: o.threshold, prev, next: next && { dx: next.dx, dy: next.dy, gain: next.gain }, noiseMap: nmap,
+      maxArea: o.maxArea ?? Math.max(400, r * r * 60), mergeGap: Math.max(4, Math.round(r * 2.5)), clutterN: o.clutterN,
     }));
   }
   const view = o.view || 'dtl', hand = o.hand || 'R';
@@ -503,11 +567,11 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
     const ij = iA + j, tS = frames[ij - 1].t;
     if (!gone(ij) && (j < tries - 1 || best)) continue;
     const q = restAt(ij - 1), ballS = [q[0] - abs[ij - 1].dx, q[1] - abs[ij - 1].dy]; // rest spot, shake-free coords
-    const res = linkTrack(stAll.slice(j), timesAll.slice(j), ballS, tS, { dirOk, minStart: Math.max(4, r * 1.2), maxStart: 0.4 * Math.max(W, H), ballR: r, W, H, withScore: true });
+    const res = linkTrack(stAll.slice(j), timesAll.slice(j), ballS, tS, { dirOk, minStart: Math.max(4, r * 1.2), maxStart: 0.4 * Math.max(W, H), ballR: r, W, H, withScore: true, maxCoast: o.maxCoast, beamW: o.beamW });
     if (res.pts.length && (!best || res.score > best.score + 0.5)) best = { ...res, j };
   }
   const j = best ? best.j : 0, i0 = iA + j, tStill = frames[i0 - 1].t;
   const pts = best ? best.pts : [], cands = candsAll.slice(j), times = timesAll.slice(j);
   const obs = pts.map((p) => ({ t: times[p.k] - tStill, u: p.x, v: p.y, frame: keep[i0 + p.k] }));
-  return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length } };
+  return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length, noise, denoised } };
 }
