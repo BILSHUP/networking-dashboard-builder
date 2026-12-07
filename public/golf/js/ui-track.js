@@ -92,7 +92,8 @@ async function extract() {
   const video = $('#stage video', view()), s = S.settings, cur = video.currentTime;
   set('busy', 'Reading frames… 0%');
   const out = await framesFromVideo(video, { tStart: Math.max(0, cur - 0.4 * s.slowmo), tEnd: Math.min(video.duration, cur + 1.6 * s.slowmo), fps: s.fileFps, slowmo: s.slowmo, procLong: s.procLong, onProgress: (p) => { $('.big', view()).textContent = `Reading frames… ${Math.round(p * 100)}%`; } });
-  if (out.frames.length < 6) { toast('Not enough video after that point — scrub to just before impact.'); return set('scrub', ''); }
+  if (out.frames.length < 6) { toast(out.stopped ? 'The video could not be read — try another clip.' : 'Not enough video after that point — scrub to just before impact.'); return set('scrub', ''); }
+  if (out.dropped || out.stopped) toast(`${out.dropped} frame${out.dropped === 1 ? '' : 's'} could not be read${out.stopped ? ' — stopped early' : ''}`);
   T.frames = out.frames; stageSize(out.W, out.H); video.controls = false; video.hidden = true; T.idx = 0;
   set('mark');
 }
@@ -117,14 +118,12 @@ const focal = () => focalPx(S.settings.eqFocal, Math.max(T.W, T.H));
 const ballR = () => Math.max(2, (focal() * 0.0213) / Math.hypot(S.settings.camDist, S.settings.camHeight));
 
 async function analyze() {
-  const s = S.settings, frames = T.frames, opts = { view: s.view, hand: s.hand, ballR: ballR() };
+  const s = S.settings, frames = T.frames, opts = { view: s.view, hand: s.hand, ballR: ballR() }, run = (T.run = (T.run || 0) + 1);
   let det;
-  try { det = await detectShotAsync(frames, T.W, T.H, T.ball, opts); } catch (err) {
-    // the worker died mid-job; if the pixels are still here, run the detector on this thread instead
-    if (frames.every((f) => f.g.length)) det = detectShot(frames, T.W, T.H, T.ball, opts);
-    else { toast('Analysis failed — please load the clip again.'); return set('idle', ''); }
-  }
-  if (T.frames !== frames) return; // a new clip arrived while this one was being analysed
+  // the worker gets a copy of the pixels (frames stay drawable) and itself falls back to this thread if it
+  // crashes or hangs; an error here is the detector's own
+  try { det = await detectShotAsync(frames, T.W, T.H, T.ball, opts); } catch { det = { error: 'failed' }; }
+  if (T.frames !== frames || T.run !== run) return; // a newer clip or analysis superseded this one
   if (det.error || !det.obs.length) {
     // live false trigger (waggle, someone walking past): if the ball is still sitting there, quietly re-arm
     if (T.src === 'live' && T.cap && ballPatchScore(T.frames[T.frames.length - 1].g, T.frames[0].g, T.W, T.H, Math.round(T.ball[0]), Math.round(T.ball[1]), 4) < 10) { toast('Movement near the ball ignored — still armed'); return arm(); }

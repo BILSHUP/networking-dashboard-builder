@@ -2,9 +2,9 @@
 // whole-track scoring, frame seeking, the worker client). Run: node --test golf-tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blobShape, mergeNear, candidates, launchRay, shapeCost, trackFit, projFit, midExposure, refineStreaks, detectShot } from '../public/golf/js/detect.js';
-import { detectShotAsync } from '../public/golf/js/detect-worker.js';
-import { seekFrame } from '../public/golf/js/capture.js';
+import { blobShape, mergeNear, candidates, launchRay, shapeCost, trackFit, projFit, midExposure, refineStreaks, detectShot, extendTrack, perspectiveCentres } from '../public/golf/js/detect.js';
+import { detectShotAsync, makeDetectClient, packFrames, framesUsable, jobTimeout } from '../public/golf/js/detect-worker.js';
+import { seekFrame, readFrames } from '../public/golf/js/capture.js';
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
@@ -128,6 +128,60 @@ test('streak refinement moves a point found on one piece of a blur streak to the
   assert.equal(refineStreaks(pts.map((p) => ({ ...p, ray: true })), times, flash, 2)[2].x, pts[2].x);
 });
 
+test('launch-ray filter reports one streak once (not also a piece of it) and flags a streak that runs off its reach', () => {
+  const W = 400, H = 200, r = rng(3), ox = 20, oy = 150, th = (-15 * Math.PI) / 180, ux = Math.cos(th), uy = Math.sin(th);
+  const D = new Float32Array(W * H); for (let k = 0; k < D.length; k++) D[k] = gauss(r) * 3;
+  for (let s = 60; s <= 600; s += 0.5) for (let w = -2; w <= 2; w++) { // the streak leaves the picture on the right
+    const x = Math.round(ox + s * ux - w * uy), y = Math.round(oy + s * uy + w * ux);
+    if (x >= 0 && x < W && y >= 0 && y < H) D[y * W + x] = gauss(r) * 3 + (s < 120 ? 6 : 3);
+  }
+  const out = launchRay(D, W, H, ox, oy, 2.2, { dirOk: (dx) => dx > 0 });
+  assert.equal(out.length, 1, JSON.stringify(out.map((c) => [c.a, c.b, c.z])));
+  assert.ok(out[0].clipped, 'runs to the edge');
+});
+
+test('streak refinement places a streak cut off by the picture edge from its start and the previous streak length', () => {
+  const times = [0, 1 / 60, 2 / 60, 3 / 60], centre = (k) => 100 + 6000 * times[k], half = 40; // 100 px per frame, 80 px streaks
+  const flash = (k, x, y) => (x > 380 ? NaN : Math.abs(y - 50) <= 2 && Math.abs(x - centre(k)) <= half ? 4 : 0);
+  const pts = times.map((_, k) => ({ k, x: Math.min(centre(k), 370), y: 50 })); // last one: on the visible part
+  const out = refineStreaks(pts, times, flash, 2);
+  assert.ok(Math.abs(out[3].x - centre(3)) < 4, `clipped streak at ${out[3].x}, truth ${centre(3)}`);
+  assert.ok(Math.abs(out[1].x - centre(1)) < 2 && !out[1].clipped);
+  // nothing to go by: left in place but marked
+  const lone = refineStreaks([pts[0], pts[1], pts[3]].map((p, i) => ({ ...p, k: i + 1 })), times, (k, x, y) => (k === 3 ? flash(3, x, y) : 0), 2);
+  assert.ok(lone[2].clipped);
+});
+
+test('perspective centres: a streak of a ball slowing in the picture is re-centred on its mid-exposure position', () => {
+  // straight flight away from the camera: x(t) = 400 t / (1 + 12 t) (px, s), shutter open the whole 1/30 s frame
+  const X = (t) => (4000 * t) / (1 + 12 * t), e = 1 / 30, times = [0, 1, 2, 3, 4].map((k) => k / 30);
+  const pts = times.map((t, k) => { const a = X(t - e / 2), b = X(t + e / 2); return { k, x: (a + b) / 2, y: 0, seg: b - a + 4 }; });
+  const out = perspectiveCentres(pts, times, 2);
+  out.forEach((p, k) => {
+    const before = Math.abs(pts[k].x - X(times[k])), after = Math.abs(p.x - X(times[k]));
+    assert.ok(after < 0.45 * before + 0.3, `point ${k}: ${before.toFixed(2)} -> ${after.toFixed(2)}`);
+  });
+  // constant image speed: nothing moves
+  const flat = perspectiveCentres(times.map((t, k) => ({ k, x: 3000 * t, y: 0, seg: 104 })), times, 2);
+  flat.forEach((p, k) => assert.ok(Math.abs(p.x - 100 * k) < 1e-9));
+});
+
+test('track extension follows a ball too faint to threshold and adds nothing in noise', () => {
+  const r = rng(9), times = Array.from({ length: 14 }, (_, k) => k / 60);
+  const path = (t) => ({ x: 100 + 900 * t, y: 300 - 1500 * t + 2000 * t * t }); // a curving flight
+  const noise = new Map(), nz = (k, x, y) => { const key = k + ':' + Math.round(x) + ':' + Math.round(y); if (!noise.has(key)) noise.set(key, gauss(r) * 2); return noise.get(key); };
+  const ball = (k, x, y) => { // a 2 px ball blurred over half the frame interval, 1.2 sigma per pixel
+    for (let s = -0.5; s <= 0.5; s += 0.1) { const q = path(times[k] + (s * 0.5) / 60); if (Math.hypot(x - q.x, y - q.y) <= 2) return 2.4; }
+    return 0;
+  };
+  const flash = (k, x, y) => nz(k, x, y) + (k < 11 ? ball(k, x, y) : 0); // the ball is gone after frame 10
+  const pts = [0, 1, 2].map((k) => ({ k, ...path(times[k]) }));
+  const out = extendTrack(pts, times, flash, 2, { zMin: 5 });
+  assert.ok(out.length >= 9, 'extended to ' + out.length);
+  out.forEach((p) => { const q = path(times[p.k]); assert.ok(Math.hypot(p.x - q.x, p.y - q.y) < 2, `frame ${p.k}`); assert.ok(p.k <= 10, 'nothing after the ball left'); });
+  assert.equal(extendTrack(pts, times, (k, x, y) => nz(k + 20, x, y), 2, { zMin: 5 }).length, 3, 'nothing in pure noise');
+});
+
 test('mid-exposure: blurred points are re-timed by half the exposure the streaks imply', () => {
   const v = 600, e = 1 / 120, times = [0, 1 / 60, 2 / 60, 3 / 60]; // px/s, exposure, frame times
   const obs = times.map((t, k) => ({ t, u: 100 + v * t, v: 50 }));
@@ -142,6 +196,87 @@ test('detectShotAsync falls back to the main thread where there are no Workers',
   for (let i = 0; i < 8; i++) frames.push({ t: i / 60, g: new Uint8Array(W * H).fill(90) });
   const a = detectShot(frames, W, H, [30, 30], { view: 'dtl' }), b = await detectShotAsync(frames, W, H, [30, 30], { view: 'dtl' });
   assert.deepEqual(b, a);
+});
+
+/** A fake Worker: mode = 'ok' (runs the job), 'hang' (never answers), 'crash' (errors mid-job), 'nostart'. */
+function fakeWorkerFactory(modes) {
+  const made = [];
+  const spawn = () => {
+    const mode = modes[Math.min(made.length, modes.length - 1)];
+    const w = { mode, terminated: false, jobs: 0, onmessage: null, onerror: null,
+      terminate() { this.terminated = true; },
+      postMessage(msg, transfer) {
+        assert.ok(transfer?.[0] instanceof ArrayBuffer && transfer[0] === msg.buf, 'pixels go as one transferred copy');
+        this.jobs++;
+        if (this.mode === 'hang') return;
+        if (this.mode === 'crash') { setTimeout(() => this.onerror?.({ message: 'boom', preventDefault() {} }), 1); return; }
+        const n = msg.W * msg.H, frames = msg.ts.map((t, i) => ({ t, g: new Uint8Array(msg.buf, i * n, n) }));
+        setTimeout(() => this.onmessage?.({ data: { id: msg.id, res: { worker: true, n: frames.length, sum: frames.reduce((a, f) => a + f.g[0], 0) } } }), 5);
+      } };
+    made.push(w);
+    if (mode !== 'nostart') setTimeout(() => w.onmessage?.({ data: { ready: true } }), 1);
+    return w;
+  };
+  return { spawn, made };
+}
+const tinyFrames = (n = 6, W = 4, H = 3) => Array.from({ length: n }, (_, i) => ({ t: i / 60, g: new Uint8Array(W * H).fill(i + 1) }));
+
+test('worker client: frames are copied, never detached, and a second run on the same frames works', async () => {
+  const { spawn, made } = fakeWorkerFactory(['ok']);
+  const c = makeDetectClient({ spawn, fallback: () => ({ main: true }) });
+  const fr = tinyFrames();
+  const a = await c.run(fr, 4, 3, [1, 1]);
+  assert.deepEqual(a, { worker: true, n: 6, sum: 21 });
+  assert.ok(framesUsable(fr, 4, 3), 'the caller keeps its pixels');
+  assert.deepEqual(await c.run(fr, 4, 3, [1, 1]), a);
+  assert.equal(made.length, 1); assert.equal(made[0].jobs, 2); assert.equal(c.stats.fallback, 0);
+  const { buf, ts } = packFrames(fr, 4, 3);
+  assert.equal(buf.byteLength, 72); assert.deepEqual(ts, fr.map((f) => f.t));
+});
+
+test('worker client: concurrent runs are serialised', async () => {
+  const { spawn, made } = fakeWorkerFactory(['ok']);
+  const c = makeDetectClient({ spawn, fallback: () => ({ main: true }) });
+  const fr = tinyFrames();
+  const p = [c.run(fr, 4, 3, [1, 1]), c.run(fr, 4, 3, [1, 1]), c.run(tinyFrames(3), 4, 3, [1, 1])];
+  await new Promise((r) => setTimeout(r, 3)); // the worker has started and has the first job
+  assert.equal(made[0].jobs, 1, 'the second job waits for the first');
+  assert.deepEqual((await Promise.all(p)).map((r) => r.n), [6, 6, 3]);
+  assert.equal(made[0].jobs, 3);
+});
+
+test('worker client: a hung worker is terminated after a timeout, the job runs on the main thread, and the next job gets a new worker', async () => {
+  const { spawn, made } = fakeWorkerFactory(['hang', 'ok']);
+  const c = makeDetectClient({ spawn, fallback: (f) => ({ main: true, n: f.length }), timeoutFor: (n) => 10 * n });
+  const fr = tinyFrames();
+  assert.deepEqual(await c.run(fr, 4, 3, [1, 1]), { main: true, n: 6 });
+  assert.ok(made[0].terminated); assert.equal(c.stats.timeouts, 1);
+  assert.equal((await c.run(fr, 4, 3, [1, 1])).worker, true);
+  assert.equal(made.length, 2);
+  assert.ok(jobTimeout(400) > jobTimeout(50) && jobTimeout(50) >= 20000, 'timeout scales with the frame count');
+});
+
+test('worker client: a crash mid-job falls back with intact frames; workers that never start are given up on', async () => {
+  const { spawn, made } = fakeWorkerFactory(['crash']);
+  const c = makeDetectClient({ spawn, fallback: (f) => ({ main: true, sum: f.reduce((a, x) => a + x.g[0], 0) }) });
+  const fr = tinyFrames();
+  assert.deepEqual(await c.run(fr, 4, 3, [1, 1]), { main: true, sum: 21 });
+  assert.ok(made[0].terminated); assert.equal(c.stats.crashes, 1);
+  const ns = fakeWorkerFactory(['nostart']);
+  const c2 = makeDetectClient({ spawn: ns.spawn, fallback: () => ({ main: true }), startTimeout: 15, maxFailures: 2 });
+  for (let i = 0; i < 4; i++) assert.deepEqual(await c2.run(fr, 4, 3, [1, 1]), { main: true });
+  assert.equal(ns.made.length, 2, 'stops trying after two failed starts');
+  assert.ok(ns.made.every((w) => w.terminated));
+});
+
+test('worker client and detectShot refuse emptied frame buffers instead of returning garbage', async () => {
+  const fr = tinyFrames();
+  fr[2] = { t: fr[2].t, g: new Uint8Array(0) };
+  let called = false;
+  const c = makeDetectClient({ spawn: null, fallback: () => { called = true; return {}; } });
+  assert.equal((await c.run(fr, 4, 3, [1, 1])).error, 'no-frames');
+  assert.equal(called, false);
+  assert.equal(detectShot(fr, 4, 3, [1, 1]).error, 'bad-frames');
 });
 
 test('seekFrame: frame time from the presented frame, stale and timed-out seeks are flagged', async () => {
@@ -169,4 +304,46 @@ test('seekFrame: frame time from the presented frame, stale and timed-out seeks 
   const st2 = { rvfc: true, hits: 0, tries: 0 }, v = fakeVideo({ callback: false });
   for (let i = 0; i < 3; i++) assert.equal((await seekFrame(v, i / 10, st2, { timeout: 200, grace: 10 })).ok, true);
   assert.equal(st2.rvfc, false);
+});
+
+/** A paused video whose frames start at phase + k/fps; seek number i in noCb presents without a frame callback. */
+function gridVideo({ fps = 30, phase = 0.01, noCb = new Set(), hangFrom = Infinity, rvfc = true } = {}) {
+  const ls = new Set(); let seeks = 0;
+  const v = {
+    _t: 0, pause() {},
+    addEventListener(_, f) { ls.add(f); }, removeEventListener(_, f) { ls.delete(f); },
+    set currentTime(t) {
+      this._t = t; const i = seeks++;
+      if (i >= hangFrom) return;
+      setTimeout(() => {
+        ls.forEach((f) => f());
+        if (!noCb.has(i) && this._cb) { const cb = this._cb; this._cb = null; cb(0, { mediaTime: phase + Math.floor((t - phase) * fps + 1e-9) / fps }); }
+      }, 1);
+    },
+    get currentTime() { return this._t; },
+  };
+  if (rvfc) { v.requestVideoFrameCallback = function (cb) { this._cb = cb; return 1; }; v.cancelVideoFrameCallback = function () { this._cb = null; }; }
+  return v;
+}
+
+test('readFrames: one time base — frames whose callback is late keep their frame and get a grid time, not a half-frame jump', async () => {
+  const grab = () => new Uint8Array(4);
+  const out = await readFrames(gridVideo({ noCb: new Set([3, 4, 7]) }), { tStart: 0.5, tEnd: 0.5 + 10 / 30, fps: 30, seekOpts: { timeout: 200, grace: 5 } }, grab, 2, 2);
+  assert.equal(out.frames.length, 10, 'late callbacks do not cost frames'); assert.equal(out.dropped, 0); assert.equal(out.estimated, 3);
+  const dts = out.frames.slice(1).map((f, i) => f.t - out.frames[i].t);
+  dts.forEach((d) => assert.ok(Math.abs(d - 1 / 30) < 1e-6, 'even spacing ' + d));
+  // without the callback at all the requested interval's start is used: the same grid up to its phase
+  const nc = await readFrames(gridVideo({ rvfc: false }), { tStart: 0.5, tEnd: 0.5 + 6 / 30, fps: 30, seekOpts: { timeout: 200 } }, grab, 2, 2);
+  nc.frames.forEach((f, i) => assert.ok(Math.abs(f.t - i / 30) < 1e-9));
+});
+
+test('readFrames: abort signal, consecutive timeouts and the overall budget stop early with what was read', async () => {
+  const grab = () => new Uint8Array(4), o = { tStart: 0, tEnd: 2, fps: 30, seekOpts: { timeout: 15, grace: 5 } };
+  const ac = new AbortController(); let seen = 0;
+  const a = await readFrames(gridVideo(), { ...o, signal: ac.signal, onProgress: (p, info) => { seen = info.frames; if (info.frames === 4) ac.abort(); } }, grab, 2, 2);
+  assert.equal(a.stopped, 'abort'); assert.equal(a.frames.length, 4); assert.equal(seen, 4);
+  const h = await readFrames(gridVideo({ hangFrom: 5 }), { ...o, maxTimeouts: 3 }, grab, 2, 2);
+  assert.equal(h.stopped, 'timeouts'); assert.equal(h.frames.length, 5); assert.equal(h.dropped, 3);
+  const b = await readFrames(gridVideo({ hangFrom: 2 }), { ...o, budgetMs: 40, maxTimeouts: 99 }, grab, 2, 2);
+  assert.equal(b.stopped, 'budget'); assert.equal(b.frames.length, 2); assert.ok(b.dropped >= 1 && b.dropped <= 4);
 });

@@ -291,7 +291,9 @@ export function candidates(frames, i, W, H, o = {}) {
   // (negated and rescaled) when nothing shifted, so with o.cache (one object per pass over a clip) it is
   // reused rather than computed twice
   const A = pairDiff(g, p, W, H, sp, shP, o.cache), B = pairDiff(g, nx, W, H, sn, shN, o.cache);
-  const mask = new Float32Array(W * H), seed = new Uint8Array(W * H);
+  // the flood fill below leaves mask all zero again, so one pair of buffers serves a whole pass (o.cache)
+  let mask = o.cache?.mask, seed = o.cache?.seed;
+  if (!mask || mask.length !== W * H) { mask = new Float32Array(W * H); seed = new Uint8Array(W * H); if (o.cache) { o.cache.mask = mask; o.cache.seed = seed; } } else seed.fill(0);
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const k = y * W + x;
     const a = A[k], b = B[k];
@@ -357,11 +359,23 @@ function pairDiff(g, ref, W, H, s, shifted, cache) {
     return D;
   }
   const D = new Float32Array(W * H), gn = s.gain;
-  for (let y = 1; y < H - 1; y++) {
-    let k = y * W + 1;
-    if (shifted) for (let x = 1; x < W - 1; x++, k++) D[k] = g[k] - gn * bil(ref, W, H, x + s.dx, y + s.dy);
-    else for (let x = 1; x < W - 1; x++, k++) D[k] = g[k] - gn * ref[k];
-  }
+  if (shifted) {
+    // one shift for the whole picture: the bilinear weights are the same everywhere, only the clamped
+    // border needs the general sampler
+    const ix = Math.floor(s.dx), iy = Math.floor(s.dy), fx = s.dx - ix, fy = s.dy - iy;
+    const w00 = gn * (1 - fx) * (1 - fy), w10 = gn * fx * (1 - fy), w01 = gn * (1 - fx) * fy, w11 = gn * fx * fy;
+    const xa = Math.max(1, -ix), xb = Math.min(W - 1, W - 2 - ix), ya = Math.max(1, -iy), yb = Math.min(H - 1, H - 2 - iy);
+    for (let y = 1; y < H - 1; y++) {
+      let k = y * W + 1;
+      if (y < ya || y >= yb) { for (let x = 1; x < W - 1; x++, k++) D[k] = g[k] - gn * bil(ref, W, H, x + s.dx, y + s.dy); continue; }
+      const off = iy * W + ix;
+      for (let x = 1; x < W - 1; x++, k++) {
+        if (x < xa || x >= xb) { D[k] = g[k] - gn * bil(ref, W, H, x + s.dx, y + s.dy); continue; }
+        const q = k + off;
+        D[k] = g[k] - (w00 * ref[q] + w10 * ref[q + 1] + w01 * ref[q + W] + w11 * ref[q + W + 1]);
+      }
+    }
+  } else for (let y = 1; y < H - 1; y++) { let k = y * W + 1; for (let x = 1; x < W - 1; x++, k++) D[k] = g[k] - gn * ref[k]; }
   if (cache) cache.last = shifted ? null : { g, ref, k: gn, D };
   return D;
 }
@@ -454,14 +468,15 @@ export function launchRay(D, W, H, ox, oy, r, o = {}) {
   let acc = 0, mi = 0; for (; mi < 400; mi++) { acc += hist[mi]; if (acc * 2 >= n) break; }
   const sigP = Math.max(0.3, (1.4826 * (mi + 0.5)) / 10), clip = 3 * sigP;
   const lens = []; for (let l = minSeg; l <= cap; l = Math.ceil(l * 1.12)) lens.push(l);
+  const lensC = lens.filter((_, i) => i % 2 === 0); // the coarse fan only ranks directions: half the lengths do
   const evalRay = (q, polish) => {
     const S = new Float64Array(q.L + 2);
     for (let st = 0; st <= q.L; st++) { const v = st < smin ? 0 : q.prof[st]; S[st + 1] = S[st] + (v > clip ? clip : v < -clip ? -clip : v); }
     let bz = -Infinity, ba = 0, bb = 0;
     const seg = (a, l) => { const z = (S[a + l] - S[a]) / (sigP * Math.sqrt(l)); if (z > bz) { bz = z; ba = a; bb = a + l - 1; } };
-    for (const l of lens) { // a long window barely changes when slid by a few px: slide it in steps of l/12
+    for (const l of polish ? lens : lensC) { // a long window barely changes when slid by a few px: slide it in steps of l/12
       if (l > q.L - smin) break;
-      for (let a = smin, da = Math.max(1, Math.floor(l / 12)); a + l <= q.L + 1; a += da) seg(a, l);
+      for (let a = smin, da = Math.max(1, Math.floor(l / (polish ? 12 : 8))); a + l <= q.L + 1; a += da) seg(a, l);
     }
     if (polish && bz >= zMin) { // polish both ends of the winner to 1 px
       for (let it = 0; it < 2; it++) {
@@ -488,12 +503,19 @@ export function launchRay(D, W, H, ox, oy, r, o = {}) {
     // one answer per streak: skip near-duplicates of a better ray (neighbouring angles see the same streak)
     const sm = (h.a + h.b) / 2, x = ox + sm * h.q.c, y = oy + sm * h.q.sn;
     if (out.some((u) => Math.hypot(u.x - x, u.y - y) < Math.max(8, 0.3 * u.len))) continue;
+    // nor a piece of a better streak: (nearly) the same ray, overlapping stretch
+    if (out.some((u) => Math.abs(Math.sin(u.th - h.q.th)) * h.b < 2 * hw + 2 && h.a <= u.b && u.a <= h.b)) continue;
     const len = h.b - h.a + 1 + 2 * hw;
     let sum = 0; for (let st = h.a; st <= h.b; st++) sum += h.q.prof[st];
-    out.push({ x, y, ang: Math.atan2(Math.sin(h.q.th), Math.cos(h.q.th)), len, thick: 2 * hw + 1, area: (h.b - h.a + 1) * (2 * hw + 1), w: Math.round(Math.abs(h.q.c) * len + 2 * hw), h: Math.round(Math.abs(h.q.sn) * len + 2 * hw), c: sum / (h.b - h.a + 1), z: h.z, a: h.a, b: h.b, ray: true });
+    // a streak that runs to the end of the ray (the picture's edge or the search reach) may go on beyond it:
+    // its centre is then not the ball's
+    out.push({ x, y, th: h.q.th, ang: Math.atan2(Math.sin(h.q.th), Math.cos(h.q.th)), len, thick: 2 * hw + 1, area: (h.b - h.a + 1) * (2 * hw + 1), w: Math.round(Math.abs(h.q.c) * len + 2 * hw), h: Math.round(Math.abs(h.q.sn) * len + 2 * hw), c: sum / (h.b - h.a + 1), z: h.z, a: h.a, b: h.b, ray: true, clipped: h.b >= h.q.L - 2 });
   }
   return out;
 }
+
+/** A track point from candidate c (position g when the pieces of a streak were pooled). */
+const ptOf = (k, c, g = c) => ({ k, x: g.x, y: g.y, area: g.area, len: c.len, thick: c.thick, ray: c.ray, a: c.a, b: c.b, th: c.th, clipped: c.clipped });
 
 /**
  * Link candidates into the single most ball-like path starting at the resting ball.
@@ -511,7 +533,7 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
       const dx = c.x - ball[0], dy = c.y - ball[1], d = Math.hypot(dx, dy);
       if (d < minStart || d > maxStart || !dirOk(dx, dy)) continue;
       if (o.W && (c.x < 3 || c.y < 3 || c.x > o.W - 4 || c.y > o.H - 4)) continue; // edge junk, not a ball leaving the tee
-      beams.push({ pts: [{ k, x: c.x, y: c.y, area: c.area, len: c.len, thick: c.thick, ray: c.ray }], miss: 0, cost: k * 2 + shapeCost(c, dx, dy, 0, 0), last: k });
+      beams.push({ pts: [ptOf(k, c)], miss: 0, cost: k * 2 + shapeCost(c, dx, dy, 0, 0), last: k });
     }
   }
   if (!beams.length) return o.withScore ? { pts: [], score: -Infinity } : [];
@@ -552,7 +574,7 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
           if (along < 0.25 * step) continue;
         }
         const g = loose ? c : streakGroup(cands[k], c, vx, vy, step, o.ballR ?? 3);
-        next.push({ pts: [...P, { k, x: g.x, y: g.y, area: g.area, len: c.len, thick: c.thick, ray: c.ray }], miss: 0, cost: b.cost + d / Math.max(4, gate) + sc, last: k });
+        next.push({ pts: [...P, ptOf(k, c, g)], miss: 0, cost: b.cost + d / Math.max(4, gate) + sc, last: k });
       }
       if (b.miss < maxMiss) next.push({ ...b, miss: b.miss + 1, cost: b.cost + 1.5, last: k, coast: true });
       else done.push(b);
@@ -586,7 +608,7 @@ export function linkTrack(cands, times, ball, tStill, o = {}) {
         const [px, py] = q;
         let bc = null, bd = tol;
         for (const c of cands[k]) { const d = Math.hypot(c.x - px, c.y - py); if (d < bd) { bd = d; bc = c; } }
-        if (bc) pts.push({ k, x: bc.x, y: bc.y, area: bc.area, len: bc.len, thick: bc.thick, recovered: true });
+        if (bc) pts.push({ ...ptOf(k, bc), recovered: true });
       }
       pts.sort((p, q) => p.k - q.k);
     }
@@ -750,18 +772,31 @@ export function midExposure(obs, pts, times, dir = 1) {
  */
 export function refineStreaks(pts, times, flash, r) {
   const hw = Math.max(1, Math.round(r)), out = pts.map((p) => ({ ...p }));
+  // a streak that runs off the picture: its visible part's middle is not the ball's position. Its start is
+  // reliable, and over one frame a streak's length changes little, so the previous streak's length places
+  // the centre. With no previous streak to go by the point stays marked as clipped.
+  const prevSeg = (j) => { const q = out[j - 1]; return !q || q.clipped ? null : q.seg ?? (q.ray && q.b != null ? q.b - q.a : null); };
   for (let j = 0; j < pts.length; j++) {
     const a = pts[Math.max(0, j - 1)], b = pts[Math.min(pts.length - 1, j + 1)], p = pts[j];
-    if (p.ray) continue; // the launch-ray filter already measured this streak end to end
+    if (p.ray) { // the launch-ray filter already measured this streak end to end
+      const ps = p.clipped ? prevSeg(j) : null;
+      if (ps != null && p.th != null) {
+        const ux = Math.cos(p.th), uy = Math.sin(p.th), sh = ps / 2 - (p.b - p.a) / 2;
+        if (sh > 0) { out[j].x = p.x + sh * ux; out[j].y = p.y + sh * uy; out[j].refined = sh; out[j].clipped = false; out[j].seg = ps; }
+      }
+      continue;
+    }
     const dt = times[b.k] - times[a.k]; if (!(dt > 0)) continue;
     const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt, sp = Math.hypot(vx, vy);
     const fi = p.k > 0 ? times[p.k] - times[p.k - 1] : times[p.k + 1] - times[p.k];
     const T = sp * fi; if (!(T > 5 * r)) continue; // not blurred enough to matter
     const ux = vx / sp, uy = vy / sp, R = Math.ceil(1.5 * T + 3 * r);
     const prof = new Float64Array(2 * R + 1);
+    let edge = Infinity; // first profile sample (ahead of the point) that is off the picture
     for (let s = -R; s <= R; s++) {
       let sum = 0;
       for (let w = -hw; w <= hw; w++) sum += flash(p.k, p.x + s * ux - w * uy, p.y + s * uy + w * ux);
+      if (Number.isNaN(sum)) { sum = 0; if (s > 0 && s + R < edge) edge = s + R; }
       prof[s + R] = sum / (2 * hw + 1);
     }
     // noise from the outer parts of the profile is unreliable (neighbouring streaks): use a robust spread
@@ -776,9 +811,130 @@ export function refineStreaks(pts, times, flash, r) {
       if (z > bz) { bz = z; ba = s0; bb = s1; }
     }
     if (bz < 5) continue;
+    if (bb >= edge - 2 - hw) { // runs off the picture
+      const ps = prevSeg(j);
+      if (ps == null) { out[j].clipped = true; continue; }
+      const mid = ba + Math.max(bb - ba, ps) / 2 - R;
+      out[j].x = p.x + mid * ux; out[j].y = p.y + mid * uy; out[j].refined = mid; out[j].seg = Math.max(bb - ba, ps);
+      continue;
+    }
     const mid = (ba + bb) / 2 - R;
     if (Math.abs(mid) > 0.6 * T + r) continue;
-    out[j].x = p.x + mid * ux; out[j].y = p.y + mid * uy; out[j].refined = mid;
+    out[j].x = p.x + mid * ux; out[j].y = p.y + mid * uy; out[j].refined = mid; out[j].seg = bb - ba;
+  }
+  return out;
+}
+
+/**
+ * Follow a found track further than thresholding can: a small, faint, blurred ball far out can be a streak
+ * with no single pixel standing out. From the track so far, predict where the ball is in the next frame and
+ * which way it moves, then slide a streak-shaped matched filter (the expected blur length along the motion,
+ * ~2r across) over a small window around the prediction in the frame's flash image. A clear peak
+ * (z >= o.zMin) becomes the next point; o.maxMiss frames in a row without one end the search.
+ * flash(k, x, y) as for refineStreaks (NaN off the picture). Returns the longer track (new points: ext).
+ */
+export function extendTrack(pts, times, flash, r, o = {}) {
+  const zMin = o.zMin ?? 6, maxMiss = o.maxMiss ?? 2, nk = o.frames ?? times.length, hw = Math.max(1, Math.round(r));
+  if (pts.length < 3) return pts;
+  const out = pts.slice();
+  // fraction of the frame interval the shutter is open, from the streaks measured so far
+  const duty = (() => {
+    const d = [];
+    for (let j = 1; j < out.length; j++) {
+      const p = out[j], q = out[j - 1], seg = p.seg ?? (p.ray && p.b != null ? p.b - p.a : null);
+      const dt = times[p.k] - times[q.k], fi = p.k > 0 ? times[p.k] - times[p.k - 1] : dt;
+      if (seg == null || !(dt > 0)) continue;
+      const v = Math.hypot(p.x - q.x, p.y - q.y) / dt;
+      if (v * fi > 4 * r) d.push(Math.max(0, Math.min(1, (seg - 2 * r) / (v * fi))));
+    }
+    d.sort((a, b) => a - b);
+    return d.length ? d[d.length >> 1] : 0.5;
+  })();
+  let miss = 0;
+  for (let k = out[out.length - 1].k + 1; k < nk && miss < maxMiss; k++) {
+    const use = out.slice(-5), t = times[k], ts = use.map((p) => times[p.k]);
+    const sc = Math.max(1e-6, ...ts.map((x) => Math.abs(x - t)));
+    const at = (tq) => projFit(ts.map((x) => (x - tq) / sc), use.map((p) => p.x), use.map((p) => p.y));
+    const P = at(t), Pd = at(t - 1e-3);
+    if (!P || !Pd) break;
+    const vx = (P.x - Pd.x) / 1e-3, vy = (P.y - Pd.y) / 1e-3, v = Math.hypot(vx, vy);
+    if (!(v > 0)) break;
+    const last = out[out.length - 1], fi = times[k] - times[k - 1], step = Math.hypot(P.x - last.x, P.y - last.y);
+    const ux = vx / v, uy = vy / v, half = Math.max(hw, (duty * v * fi) / 2);
+    const gA = Math.max(4, 0.3 * step), gP = Math.max(3, 0.12 * step);
+    // flash samples on a grid aligned with the motion: s along, w across (1 px apart)
+    const SA = Math.ceil(gA + half + hw + 1), SW = Math.ceil(gP + hw + 1), nA = 2 * SA + 1, nW = 2 * SW + 1;
+    const F = new Float64Array(nA * nW), all = [];
+    let off = 0;
+    for (let w = -SW; w <= SW; w++) for (let sA = -SA; sA <= SA; sA++) {
+      const f = flash(k, P.x + sA * ux - w * uy, P.y + sA * uy + w * ux);
+      if (Number.isNaN(f)) off++;
+      F[(w + SW) * nA + sA + SA] = Number.isNaN(f) ? 0 : f; all.push(Math.abs(f) || 0);
+    }
+    if (off > 0.3 * F.length) break; // the ball is leaving the picture
+    all.sort((a, b) => a - b);
+    const sig = Math.max(0.5, 1.4826 * all[all.length >> 1]), cl = 3 * sig;
+    // integral image of the clipped samples for O(1) box sums
+    const I = new Float64Array((nA + 1) * (nW + 1));
+    for (let y = 0; y < nW; y++) for (let x = 0; x < nA; x++) {
+      const f = F[y * nA + x];
+      I[(y + 1) * (nA + 1) + x + 1] = (f > cl ? cl : f < -cl ? -cl : f) + I[y * (nA + 1) + x + 1] + I[(y + 1) * (nA + 1) + x] - I[y * (nA + 1) + x];
+    }
+    const box = (x0, y0, x1, y1) => I[(y1 + 1) * (nA + 1) + x1 + 1] - I[y0 * (nA + 1) + x1 + 1] - I[(y1 + 1) * (nA + 1) + x0] + I[y0 * (nA + 1) + x0];
+    const L = Math.round(half), N = (2 * L + 1) * (2 * hw + 1);
+    let bz = -Infinity, bs = 0, bw = 0;
+    for (let w = -Math.floor(gP); w <= gP; w++) for (let sA = -Math.floor(gA); sA <= gA; sA++) {
+      const x0 = sA - L + SA, x1 = sA + L + SA, y0 = w - hw + SW, y1 = w + hw + SW;
+      if (x0 < 0 || y0 < 0 || x1 >= nA || y1 >= nW) continue;
+      const z = box(x0, y0, x1, y1) / (sig * Math.sqrt(N));
+      if (z > bz) { bz = z; bs = sA; bw = w; }
+    }
+    if (bz < zMin) { miss++; continue; }
+    miss = 0;
+    out.push({ k, x: P.x + bs * ux - bw * uy, y: P.y + bs * uy + bw * ux, ext: true, z: bz, seg: 2 * L + 2 * hw, len: 2 * L + 2 * hw + 1, thick: 2 * hw + 1 });
+  }
+  return out;
+}
+
+/**
+ * A ball flying away from the camera slows down in the picture, so during one exposure it covers more of
+ * its streak in the first half than in the second: the middle of the streak is not where the ball was at
+ * mid-exposure. With image speed decaying by a factor q over the exposure (a straight path seen in
+ * perspective), the mid-exposure position lies a fraction 1 / (1 + sqrt(q)) along the streak. q comes from
+ * how the spacing between neighbouring points shrinks. Points are moved along the streak; seg = measured
+ * streak extent (ray b - a, or refineStreaks' seg), travel = seg - 2r.
+ */
+export function perspectiveCentres(pts, times, r) {
+  const n = pts.length, out = pts.map((p) => ({ ...p }));
+  if (n < 3) return out;
+  const sp = [], tm = [];
+  for (let j = 0; j + 1 < n; j++) {
+    const dt = times[pts[j + 1].k] - times[pts[j].k];
+    sp.push(dt > 0 ? Math.hypot(pts[j + 1].x - pts[j].x, pts[j + 1].y - pts[j].y) / dt : NaN);
+    tm.push((times[pts[j + 1].k] + times[pts[j].k]) / 2);
+  }
+  // log speed decay rate (per second) around point j, from the speeds of the steps next to it
+  const rate = (j) => {
+    const lo = Math.max(0, Math.min(j - 1, sp.length - 2)), hi = Math.min(sp.length - 2, Math.max(lo, j));
+    let sw = 0, s = 0;
+    for (let i = lo; i <= hi; i++) {
+      if (!(sp[i] > 0 && sp[i + 1] > 0) || !(tm[i + 1] > tm[i])) continue;
+      s += Math.log(sp[i + 1] / sp[i]); sw += tm[i + 1] - tm[i];
+    }
+    return sw > 0 ? s / sw : 0;
+  };
+  for (let j = 0; j < n; j++) {
+    const p = pts[j];
+    const seg = p.seg ?? (p.ray && p.b != null ? p.b - p.a : null);
+    if (seg == null || p.clipped) continue;
+    const travel = seg - 2 * r; if (!(travel > 4 * r)) continue;
+    const v = sp[Math.min(j, sp.length - 1)], lr = rate(j);
+    if (!(v > 0) || !(lr < 0)) continue;
+    const q = Math.max(0.25, Math.exp(lr * (travel / v))), shift = (1 / (1 + Math.sqrt(q)) - 0.5) * travel;
+    // along the direction of travel (towards the next point, or away from the previous one)
+    const a = pts[Math.max(0, j - 1)], b = pts[Math.min(n - 1, j + 1)], dx = b.x - a.x, dy = b.y - a.y, dn = Math.hypot(dx, dy);
+    if (!(dn > 0)) continue;
+    out[j].x = p.x + (shift * dx) / dn; out[j].y = p.y + (shift * dy) / dn; out[j].persp = shift;
   }
   return out;
 }
@@ -789,6 +945,7 @@ export function refineStreaks(pts, times, flash, r) {
  * Frame indices in the result (impact, obs[].frame) refer to the frames array that was passed in.
  */
 export function detectShot(allFrames, W, H, ball, o = {}) {
+  if (!allFrames?.length || allFrames.some((f) => !f?.g || f.g.length !== W * H)) return { error: 'bad-frames' }; // e.g. emptied (transferred) buffers
   let r = Math.max(2, Math.round(o.ballR ?? 4));
   // trust the picture over the setup numbers: measure the ball where it was tapped
   const mb = o.measure === false ? null : measureBall(allFrames[0].g, W, H, ball, Math.max(6, r * 2));
@@ -839,7 +996,8 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
     });
     if (diff?.D) {
       const ox = ball[0] + abs[i].dx, oy = ball[1] + abs[i].dy;
-      for (const c of launchRay(diff.D, W, H, ox, oy, r, { dirOk, zMin: o.rayZ ?? 10 })) {
+      const rays = launchRay(diff.D, W, H, ox, oy, r, { dirOk, zMin: o.rayZ ?? 10 });
+      for (const c of rays) {
         if (cs.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < Math.max(2 * r, 4))) continue; // already a candidate
         if (o.rayReplace !== false) { // pieces of the same streak found by thresholding: the ray measured the whole of it
           const ux = Math.cos(c.ang), uy = Math.sin(c.ang);
@@ -890,14 +1048,23 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
       if (perp < 2 * r + 2 && along > an.a - 2 * r && along < an.b + 3 * r) pts = pts.slice(1);
     }
   }
-  if (o.refine !== false && pts.length >= 3) pts = refineStreaks(pts, times, (k, x, y) => {
+  const flashAt = (k, x, y) => {
     // the frame's flash value at shake-free (x, y): this frame minus the mean of its aligned neighbours
     const i = i0 + k, a = abs[i], X = x + a.dx, Y = y + a.dy;
-    if (X < 1 || Y < 1 || X > W - 2 || Y > H - 2) return 0;
+    if (X < 1 || Y < 1 || X > W - 2 || Y > H - 2) return NaN; // off the picture
     const pv = frames[i - 1], nv = frames[i + 1] || frames[i - 1], ap = abs[i - 1], an = frames[i + 1] ? abs[i + 1] : ap;
     const gp = mean[i] / Math.max(1, mean[i - 1]), gn = mean[i] / Math.max(1, mean[frames[i + 1] ? i + 1 : i - 1]);
     return bil(frames[i].g, W, H, X, Y) - 0.5 * (gp * bil(pv.g, W, H, x + ap.dx, y + ap.dy) + gn * bil(nv.g, W, H, x + an.dx, y + an.dy));
-  }, r);
+  };
+  if (o.refine !== false && pts.length >= 3) pts = refineStreaks(pts, times, flashAt, r);
+  if (o.extend !== false && pts.length >= 3) {
+    pts = extendTrack(pts, times, flashAt, r, { zMin: o.extendZ ?? 5, frames: Math.min(times.length, frames.length - 1 - i0) });
+    // what the filter added must sit on the same smooth flight as the rest
+    if (pts.some((p) => p.ext)) { const f = trackFit(pts, times, Math.max(3, 1.2 * r)); if (f.ok) pts = pts.filter((p, i) => !p.ext || f.inlier[i]); }
+  }
+  if (o.perspective !== false && pts.length >= 3) pts = perspectiveCentres(pts, times, r);
+  // a streak cut off by the picture's edge that could not be placed says little about where the ball was
+  if (pts.length > 3) pts = pts.filter((p) => !p.clipped);
   const obs = pts.map((p) => ({ t: times[p.k] - tStill, u: p.x, v: p.y, frame: keep[i0 + p.k] }));
   if (o.midExposure === true) midExposure(obs, pts, times, o.frameStamp === 'start' ? -1 : 1);
   return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length } };
