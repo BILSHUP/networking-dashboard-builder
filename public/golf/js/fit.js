@@ -96,11 +96,18 @@ export function fitLaunch(obs, cam, prior, o = {}) {
     axis: view === 'dtl' && n >= 8 && dur > 0.7,
   };
   if (!n) return { launch: { ...prior }, measured: { vla: false, speed: false, hla: false, axis: false }, rms: null, n: 0 };
-  const sSpeed = prior.ballSpeed * (measured.speed ? (view === 'faceon' ? 0.5 : 0.3) : 0.08);
-  const sHla = measured.hla ? 20 : 0.5, sAxis = measured.axis ? 12 : 0.5, sVla = 12;
+  const sSpeed = prior.ballSpeed * (measured.speed ? (o.speedSigma ?? (view === 'faceon' ? 0.5 : 0.3)) : 0.08);
+  const sHla = measured.hla ? 20 : 0.5, sAxis = measured.axis && !o.noAxis ? 12 : 0.5, sVla = 12;
   const tmax = obs[n - 1].t + 0.02, dt = 0.002;
-  const unpack = (x) => ({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3], t0: x[4] * gap });
-  const spinOf = (L) => Math.max(800, Math.min(12000, prior.spin * Math.pow(Math.max(0.3, L.ballSpeed / prior.ballSpeed), 0.9)));
+  // Robust reprojection loss: a pseudo-Huber penalty so a few wrong detections (a club head, a bird) cannot drag
+  // the whole flight. huber = threshold in sigmas; Infinity gives plain least squares.
+  const hub = o.huber ?? 3, rho = Number.isFinite(hub) ? (r2) => 2 * hub * hub * (Math.sqrt(1 + r2 / (hub * hub)) - 1) : (r2) => r2;
+  // Once the track is long enough for lift to bend it (>= 0.4 s), spin is fitted too, as a log-multiplier on the
+  // club prior with a soft prior (30 %). Without it, a long track's curvature was forced into speed and angle
+  // (radar benchmark: DTL 1 s tracks predicted carry worse than 0.5 s ones). Spin stays "estimated" in the UI.
+  const sSpin = dur >= (o.spinMinDur ?? 0.4) ? o.spinSigma ?? 0.3 : 0;
+  const unpack = (x) => ({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3], t0: x[4] * gap, spinK: sSpin ? Math.exp(x[5]) : 1 });
+  const spinOf = (L) => Math.max(800, Math.min(12000, L.spinK * prior.spin * Math.pow(Math.max(0.3, L.ballSpeed / prior.ballSpeed), 0.9)));
   const cost = (x) => {
     const L = unpack(x);
     let pen = 0;
@@ -116,8 +123,9 @@ export function fitLaunch(obs, cam, prior, o = {}) {
       const a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)];
       const p = cam.project([a.x + (b.x - a.x) * fr, a.y + (b.y - a.y) * fr, Math.max(0.0213, a.z + (b.z - a.z) * fr)]);
       if (!p) { e += 1e4; continue; }
-      e += ((p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2) / (sig * sig);
+      e += rho(((p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2) / (sig * sig));
     }
+    if (sSpin) e += (x[5] / sSpin) ** 2;
     e += ((L.ballSpeed - prior.ballSpeed) / sSpeed) ** 2 + ((L.vla - prior.vla) / sVla) ** 2;
     e += ((L.hla - (prior.hla || 0)) / sHla) ** 2 + ((L.spinAxis - (prior.spinAxis || 0)) / sAxis) ** 2;
     return e + pen;
@@ -126,8 +134,10 @@ export function fitLaunch(obs, cam, prior, o = {}) {
   let best = null;
   for (const k of [0.45, 0.75, 1, 1.3]) {
     const x0 = [(prior.ballSpeed * k) / 10, prior.vla, prior.hla || 0, prior.spinAxis || 0, 0.5];
-    let r = nelderMead(cost, x0, [1, 4, 3, 3, 0.25], { maxIter: 350 });
-    r = nelderMead(cost, r.x, [0.3, 1, 1, 1, 0.1], { maxIter: 250 });
+    const st1 = [1, 4, 3, 3, 0.25], st2 = [0.3, 1, 1, 1, 0.1];
+    if (sSpin) { x0.push(0); st1.push(sSpin); st2.push(sSpin / 3); }
+    let r = nelderMead(cost, x0, st1, { maxIter: 350 });
+    r = nelderMead(cost, r.x, st2, { maxIter: 250 });
     if (!best || r.f < best.f) best = r;
   }
   const L = unpack(best.x);
