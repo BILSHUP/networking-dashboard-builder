@@ -86,13 +86,16 @@ export function summarize(rows) {
   };
 }
 
-export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv } = {}) {
+// Stellenbosch range, Feb 2026 (summer, ~110 m altitude): air density assumed, not measured.
+export const RHO = 1.17;
+
+export async function score({ split = 'test', module, oracleSpin = false, points = 4, csv, extra = {} } = {}) {
   const mod = await import(module ? pathToFileURL(resolve(module)).href : '../public/golf/js/landing.js');
   const shots = (await loadShots(csv)).filter((s) => split === 'all' || (split === 'test') === isTest(s.track_id));
   const rows = [];
   for (const s of shots) {
     const f = toFrame(s, points);
-    const o = { ground: f.landing.z };
+    const o = { ground: f.landing.z, rho: RHO, ...extra };
     if (oracleSpin) o.spinPrior = () => f.spin;
     const p = mod.predictLanding(f.track, o);
     rows.push({ id: s.track_id, ...landingError(p.x, p.y, f.landing), pred: { x: p.x, y: p.y, hang: p.hang }, rms: p.rms, spin: f.spin, hang: f.landing.t });

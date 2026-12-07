@@ -26,33 +26,45 @@ function guess(track) {
  * o      { ground: z of the landing surface (default 0), aero, spinPrior(launch) -> rpm, sigma (m) }
  * Returns { carry, lateral (+ right), x, y, hang, launch, rms }.
  */
+// Aero coefficients re-fitted to 343 real radar-tracked range shots (Inrange train split, radar launch
+// velocity + radar spin, air density assumed 1.17 kg/m3). Relative to the tour-tuned AERO: more drag,
+// more lift at low spin ratio.
+export const RADAR_AERO = { cd0: 0.2614, cd1: 0.2537, cdv: -0.0762, cl1: 1.6544, cl2: -1.1519, clMax: 0.28, spinDecay: 60 };
+
+/** Spin prior (rpm) from launch speed and angle: log-linear fit to the same radar shots (log-RMSE 0.32). */
+export function radarSpinPrior(L) {
+  return Math.max(800, Math.min(12000, Math.exp(9.0398 - 0.7381 * (L.ballSpeed / 50) + 0.5764 * (L.vla / 20))));
+}
+
 export function predictLanding(track, o = {}) {
-  const aero = o.aero ?? AERO, sigma = o.sigma ?? 0.3, ground = o.ground ?? 0, dt = 0.005;
+  const aero = o.aero ?? RADAR_AERO, sigma = o.sigma ?? 0.3, ground = o.ground ?? 0, dt = 0.005, rho = o.rho ?? 1.225;
+  const fitSpin = o.fitSpin ?? true, spinSd = o.spinSd ?? 0.2, axisSd = o.axisSd ?? 60;
   const z0 = track[0].z - ground;
   const tmax = track[track.length - 1].t + 0.02;
   const g = guess(track);
   // v0 baseline (what fitLaunch does today): spin is not fitted, it follows a prior tied to ball speed.
-  const spinPrior = o.spinPrior ?? ((L) => Math.max(800, Math.min(12000, 6500 * Math.pow(L.ballSpeed / 50, -0.9))));
+  const spinPrior = o.spinPrior ?? radarSpinPrior;
+  // x[4] = log-spin offset from the prior (fitted only when fitSpin; the early curvature carries some lift information)
   const unpack = (x) => {
     const L = { ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3] };
-    L.spin = spinPrior(L);
+    L.spin = Math.max(500, Math.min(14000, spinPrior(L) * Math.exp(fitSpin ? x[4] : 0)));
     return L;
   };
   const cost = (x) => {
     const L = unpack(x);
     if (L.ballSpeed < 5 || L.ballSpeed > 100) return 1e9;
-    const sim = simulate(L, { z0 }, { dt, maxT: tmax, noGround: true, aero });
+    const sim = simulate(L, { z0, rho }, { dt, maxT: tmax, noGround: true, aero });
     let e = 0;
     for (const p of track) {
       const q = at(sim.pts, dt, p.t);
       e += ((q[0] - p.x) ** 2 + (q[1] - p.y) ** 2 + (q[2] - (p.z - ground)) ** 2) / (sigma * sigma);
     }
-    return e + (L.spinAxis / 30) ** 2;
+    return e + (L.spinAxis / axisSd) ** 2 + (fitSpin ? (x[4] / spinSd) ** 2 : 0);
   };
-  let r = nelderMead(cost, [g.ballSpeed / 10, g.vla, g.hla, 0], [0.5, 3, 2, 5], { maxIter: 400 });
-  r = nelderMead(cost, r.x, [0.1, 0.5, 0.5, 2], { maxIter: 300 });
+  let r = nelderMead(cost, [g.ballSpeed / 10, g.vla, g.hla, 0, 0], [0.5, 3, 2, 5, 0.3], { maxIter: 500 });
+  r = nelderMead(cost, r.x, [0.1, 0.5, 0.5, 2, 0.1], { maxIter: 400 });
   const launch = unpack(r.x);
-  const sim = simulate(launch, { z0 }, { dt: 0.005, maxT: 15, aero });
+  const sim = simulate(launch, { z0, rho }, { dt: 0.005, maxT: 15, aero });
   return {
     carry: Math.hypot(sim.carryX, sim.carryLateral), x: sim.carryX, y: -sim.carryLateral, lateral: sim.carryLateral,
     hang: sim.hang, launch, rms: Math.sqrt((r.f * sigma * sigma) / track.length),
