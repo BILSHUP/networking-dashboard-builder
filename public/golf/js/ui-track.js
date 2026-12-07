@@ -358,7 +358,7 @@ function extras(prev) {
 
 // ---- tracer replay + share ----------------------------------------------------
 let RP = null; // running replay controller
-function stopReplay() { RP?.stop(); RP = null; }
+function stopReplay() { const was = RP; RP?.stop(); RP = null; if (was) replayBar(); }
 const canReplay = () => T.step === 'review' && T.res && T.cam && T.frames?.length && T.det;
 function replayBar() {
   const el = $('#tx', view()); if (!el) return;

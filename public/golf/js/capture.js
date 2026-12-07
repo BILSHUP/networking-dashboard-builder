@@ -138,8 +138,9 @@ export async function readFrames(video, { tStart, tEnd, fps = 60, slowmo = 1, on
 }
 
 /**
- * Seek and wait for the new frame. Resolves { ok, mediaTime }: ok=false when the seek timed out or (with
- * requestVideoFrameCallback working) no new frame was presented, mediaTime = presentation time of the
+ * Seek and wait for the new frame. Resolves { ok, mediaTime }: ok=false when the seek timed out (timeout) or
+ * the frame callback came too late (stale; readFrames still keeps that frame on an estimated time, since the
+ * seek itself finished and the picture is the new one), mediaTime = presentation time of the
  * frame on screen when known. st = { rvfc, hits, tries } is shared across calls: if the callback never
  * fires on the first few seeks (some browsers skip it for a paused video), it is not waited for again.
  */
