@@ -45,8 +45,21 @@ applyTheme();
 $('#theme').onclick = () => { applyTheme(S.settings.theme === 'sun' ? 'dark' : 'sun'); persist(); if (tab === 'settings') RENDER[tab](); };
 
 // Offline app shell (golf/sw.js, scoped to /golf/ so it never clashes with the site's root worker).
+// A slow network serves cached code; when a newer version arrives in the background, offer a reload.
+function updateReady() {
+  if ($('#upd')) return;
+  const b = document.createElement('button');
+  b.id = 'upd'; b.className = 'btn pri'; b.textContent = 'New version ready — tap to reload';
+  b.onclick = () => location.reload();
+  document.body.appendChild(b);
+}
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  addEventListener('load', () => navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { scope: new URL('../', import.meta.url).pathname }).catch((e) => console.warn('sw', e)));
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'caddie-update') updateReady(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateReady(); });
+  addEventListener('load', () => navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { scope: new URL('../', import.meta.url).pathname })
+    .then((reg) => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }))
+    .catch((e) => console.warn('sw', e)));
 }
 
 if (S.settings.useGps && round()) startGps();

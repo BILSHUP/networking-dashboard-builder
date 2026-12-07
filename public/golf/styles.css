@@ -97,3 +97,22 @@ body.sun .clubrow .bar { background: #dfe6e1; } body.sun .clubrow .bar i { backg
 body.sun h2, body.sun .hno, body.sun .clubrow .val { color: #000; font-weight: 800; } body.sun .under { color: #0b7a2c; } body.sun .over { color: #8a5a00; }
 body.sun canvas.plot { background: #10251a; } /* plots keep a dark backing so their bright colours stay legible */
 body.sun .stage .hud { background: #000c; color: #fff; }
+/* round 2: status overlay on the stage (no layout jump when arming), review tools, post-save highlight */
+.stage .statusbar { position: absolute; left: 8px; right: 8px; top: 8px; width: auto; margin: 0; min-height: 44px; padding: 6px 10px; font-size: 16px; z-index: 2; box-shadow: 0 2px 10px #0008; }
+.stage .statusbar.armed { background: #1f9d45f0; } .stage .statusbar.rec { background: #d7322af0; } .stage .statusbar.busy { background: #f0b53af2; font-size: 15px; }
+.stage .statusbar:not([hidden]) ~ .hud { top: 60px; }
+.stage.idle { background: var(--panel2); border: 1px dashed var(--line); aspect-ratio: auto !important; height: 120px; }
+.stage.idle .big { top: 50%; bottom: auto; transform: translateY(-50%); padding: 0 16px; font-weight: 600; font-size: 15px; color: var(--mut); text-shadow: none; }
+.row.tools .btn { flex: 1 1 0; white-space: normal; line-height: 1.15; padding-left: 6px; padding-right: 6px; }
+details.howto > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin: -6px 0; }
+details.howto > summary::-webkit-details-marker { display: none; } details.howto > summary h3 { margin: 0; }
+details.howto > summary::after { content: '＋'; color: var(--mut); font-size: 18px; } details.howto[open] > summary::after { content: '−'; } details.howto[open] > summary { margin-bottom: 4px; }
+.hsub { font-size: 14px; font-weight: 600; color: var(--mut); }
+#theme { min-width: 44px; }
+table.sess tr.flash td { animation: rowflash 2.4s ease-out 1; } table.sess tr.flash td:first-child { box-shadow: inset 4px 0 0 var(--acc); }
+@keyframes rowflash { 0%, 35% { background: #62e07a40; } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { table.sess tr.flash td { animation: none; background: #62e07a26; } }
+.sharepv { display: block; width: 100%; max-height: 52vh; object-fit: contain; background: #000; border-radius: 10px; }
+.list > [role=button] { min-height: 44px; }
+#upd { position: fixed; left: 50%; transform: translateX(-50%); top: calc(8px + var(--safe-t)); z-index: 2500; box-shadow: 0 4px 16px #000a; }
+input[type=text], input[type=number], input[type=search], select { min-height: 44px; }

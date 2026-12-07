@@ -9,7 +9,8 @@ export function currentSession() {
   return sessionSummary(S.shots, { since: start, clubs: S.clubs });
 }
 
-export function renderSessionCard(el) {
+/** o.flash = clubId: highlight that club's row (just saved) and bring it into view unless o.scroll is false. */
+export function renderSessionCard(el, o = {}) {
   if (!el) return;
   const sum = currentSession(), s = S.settings;
   const since = new Date(S.range.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -21,13 +22,15 @@ export function renderSessionCard(el) {
       <button class="btn sm" id="sessnew">New session</button></div>
     <div class="row wrap" style="margin:10px 0 4px"><button class="chip ${s.autoRearm ? 'on' : ''}" id="rearm" aria-pressed="${!!s.autoRearm}">Auto re-arm after save</button>
       <span class="mut small">Live camera arms itself again after you save a shot.</span></div>
-    ${sum.n ? `<div style="overflow-x:auto"><table class="sc sess"><tr><th style="text-align:left">Club</th><th>Shots</th><th>Carry</th><th>Ball speed</th><th>Launch</th><th>Offline</th></tr>
-      ${sum.clubs.map((r) => `<tr${r === pick ? ' class="cur"' : ''}><td style="text-align:left"><b>${esc(r.name)}</b></td><td>${r.n}</td><td>${num(r.carry, fdn)}</td><td>${num(r.ballSpeed, fspeed)}</td><td>${num(r.launch, (x) => x.toFixed(1) + '°')}</td><td>${num(r.offline, (x) => fside(x).replace(' ' + du(), ''))}</td></tr>`).join('')}</table></div>
-      <p class="mut small" style="margin:4px 0 8px">Carry in ${du()} (camera estimate). Offline from the confirmed landing when you entered one.</p>
-      ${st.points.length ? `<canvas class="plot" id="sessplot" style="height:180px" aria-label="Dispersion plot of this session's shots${pick ? ' with the ' + esc(pick.name) : ''}" role="img"></canvas>
-      <p class="mut small" style="margin-top:4px">Dispersion: ${pick ? esc(pick.name) + ' (selected club)' : 'all clubs'} · average ${fd(st.mean)}${st.n >= 2 ? ' ±' + fdn(st.sd) : ''}.</p>` : ''}`
+    ${sum.n ? `<div style="overflow-x:auto"><table class="sc sess"><tr><th style="text-align:left">Club</th><th>Shots</th><th>Carry ${du()}</th><th>Ball speed</th><th>Launch</th><th>Offline</th></tr>
+      ${sum.clubs.map((r) => `<tr data-club="${esc(r.clubId)}" class="${r === pick ? 'cur' : ''}${o.flash === r.clubId ? ' flash' : ''}"><td style="text-align:left"><b>${esc(r.name)}</b></td><td>${r.n}</td><td>${num(r.carry, fdn)}</td><td>${num(r.ballSpeed, fspeed)}</td><td>${num(r.launch, (x) => x.toFixed(1) + '°')}</td><td>${num(r.offline, (x) => fside(x).replace(' ' + du(), ''))}</td></tr>`).join('')}</table></div>
+      <p class="mut small" style="margin:4px 0 8px">Average carry (in the air) from the camera. Offline is where the ball finished, from your confirmed landing when you entered one.</p>
+      ${st.points.length ? `<canvas class="plot" id="sessplot" style="height:150px" aria-label="Dispersion plot (total distance against left/right) of this session's shots${pick ? ' with the ' + esc(pick.name) : ''}" role="img"></canvas>
+      <p class="mut small" style="margin-top:4px">Dispersion, ${pick ? esc(pick.name) + ' (selected club)' : 'all clubs'}: where the ball finished. ${pick && pick.carry != null ? `Average carry ${fd(pick.carry)} · ` : ''}average total (carry + roll) ${fd(st.mean)}${st.n >= 2 ? ' ±' + fdn(st.sd) : ''}.</p>` : ''}`
     : '<p class="mut small" style="margin:6px 0 0">Track or log shots without starting a round and this session\'s averages and spread show up here.</p>'}</div>`;
   $('#sessnew', el).onclick = () => { S.range = { start: Date.now() }; persist(); renderSessionCard(el); };
   $('#rearm', el).onclick = () => { s.autoRearm = !s.autoRearm; persist(); renderSessionCard(el); };
   const c = $('#sessplot', el); if (c) requestAnimationFrame(() => c.clientWidth && scatter(c, st));
+  const fl = o.flash && $('tr.flash', el);
+  if (fl && o.scroll !== false) requestAnimationFrame(() => fl.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
 }

@@ -162,14 +162,32 @@ export async function recordCanvas(canvas, run, fps = 30) {
 
 export const canvasBlob = (canvas, type = 'image/png') => new Promise((res) => canvas.toBlob(res, type, 0.92));
 
-/** Share a file through the system share sheet, or download it when sharing files isn't supported. */
-export async function shareBlob(blob, name, title = 'Caddie Cam shot') {
-  if (!blob) return 'failed';
-  const file = typeof File !== 'undefined' ? new File([blob], name, { type: blob.type }) : null;
-  if (file && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title }); return 'shared'; } catch (e) { if (e?.name === 'AbortError') return 'cancelled'; }
-  }
+/**
+ * Wrap a finished blob for sharing. Do the slow work (drawing, encoding, recording) first, then show a
+ * Share button whose click calls shareNow(): browsers only open the share sheet from a fresh user
+ * gesture, so navigator.share must not wait behind any await.
+ * Returns { blob, name, file, canShare } (canShare: this browser can share this file).
+ */
+export function prepareShare(blob, name, nav = globalThis.navigator) {
+  const file = blob && typeof File !== 'undefined' ? new File([blob], name, { type: blob.type }) : null;
+  let canShare = false;
+  try { canShare = !!(file && nav?.share && nav.canShare?.({ files: [file] })); } catch { canShare = false; }
+  return { blob, name, file, canShare };
+}
+
+/**
+ * Open the system share sheet for a prepared file. Call it synchronously from the click handler: it
+ * calls nav.share before returning. Resolves to 'shared' | 'cancelled' | 'error' | 'unsupported'.
+ */
+export function shareNow(p, nav = globalThis.navigator, title = 'Caddie Cam shot') {
+  if (!p?.canShare) return Promise.resolve('unsupported');
+  let pr;
+  try { pr = nav.share({ files: [p.file], title }); } catch (e) { return Promise.resolve(e?.name === 'AbortError' ? 'cancelled' : 'error'); }
+  return Promise.resolve(pr).then(() => 'shared', (e) => (e?.name === 'AbortError' ? 'cancelled' : 'error'));
+}
+
+/** Save a blob as a file (download). */
+export function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  return 'downloaded';
 }

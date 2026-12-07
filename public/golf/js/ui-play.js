@@ -1,5 +1,5 @@
 // Play tab: course lobby, GPS map, shot logging, scoring.
-import { S, $, $$, esc, toast, sheet, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, fspeed, toU, fromU, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
+import { S, $, $$, esc, toast, sheet, pressable, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, fspeed, toU, fromU, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
 import { recommend } from './learn.js';
 import { SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { greenDistances } from './course.js';
@@ -24,7 +24,7 @@ function renderLobby() {
   const res = $('#results', v);
   const show = (list) => {
     res.innerHTML = list.length ? list.slice(0, 15).map((c, i) => `<div data-i="${i}"><div class="grow"><b>${esc(c.name)}</b><div class="mut small">${c.dist != null ? fd(c.dist) + ' away' : esc(c.sub || '')}</div></div><span>›</span></div>`).join('') : '<p class="mut" style="padding:8px 0">No golf courses found. Try a different search, or play without a map.</p>';
-    $$('[data-i]', res).forEach((el) => (el.onclick = () => pick(list[+el.dataset.i])));
+    $$('[data-i]', res).forEach((el) => pressable(el, () => pick(list[+el.dataset.i])));
   };
   const busy = (t) => (res.innerHTML = `<p class="mut" style="padding:8px 0">${t}</p>`);
   $('#near', v).onclick = async () => {
@@ -38,7 +38,7 @@ function renderLobby() {
   };
   $('#go', v).onclick = search; $('#q', v).onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('#nocourse', v).onclick = () => { startRound(null, null); toast('Tap the map to set the pin for each hole.'); };
-  $$('[data-r]', v).forEach((el) => (el.onclick = () => scorecard(S.rounds.find((r) => r.id === el.dataset.r))));
+  $$('[data-r]', v).forEach((el) => pressable(el, () => scorecard(S.rounds.find((r) => r.id === el.dataset.r))));
   async function pick(c) {
     busy(`Loading ${esc(c.name)}…`);
     let parsed = null;

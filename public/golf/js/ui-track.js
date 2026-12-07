@@ -6,7 +6,7 @@ import { makeCamera, fitLaunch, focalPx, projectFlight } from './fit.js';
 import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { chipset, wireChips } from './ui-play.js';
-import { timedPath, playReplay, drawFinal, recordCanvas, canvasBlob, shareBlob } from './replay.js';
+import { timedPath, playReplay, drawFinal, recordCanvas, canvasBlob, prepareShare, shareNow, downloadBlob } from './replay.js';
 import { renderSessionCard } from './ui-session.js';
 import { cue as playCue } from './cues.js';
 
@@ -20,8 +20,7 @@ function build() {
   view().innerHTML = `
     <div class="chips" id="tclubs"></div>
     <div class="row" style="margin:8px 0"><div class="chips" id="tview"></div><span class="grow"></span><button class="chip ghost" id="guide">How to set up</button></div>
-    <div id="tstatus" class="statusbar" role="status" aria-live="assertive" hidden></div>
-    <div class="stage" id="stage" style="aspect-ratio:16/9"><video playsinline muted></video><canvas id="ov" role="img" aria-label="Camera view: tap the ball, then your target. Shows the traced ball flight after a shot."></canvas><div class="hud" hidden></div><div class="big" aria-live="polite"></div></div>
+    <div class="stage" id="stage" style="aspect-ratio:16/9"><video playsinline muted></video><canvas id="ov" role="img" aria-label="Camera view: tap the ball, then your target. Shows the traced ball flight after a shot."></canvas><div id="tstatus" class="statusbar" role="status" aria-live="assertive" hidden></div><div class="hud" hidden></div><div class="big" aria-live="polite"></div></div>
     <div id="tx" class="row wrap replaybar" hidden></div>
     <div id="tctl" style="margin-top:10px"></div><div id="tres" style="margin-top:10px"></div><div id="tsess" style="margin-top:10px"></div>
     <input type="file" id="tfile" accept="video/*" hidden>`;
@@ -177,7 +176,8 @@ function results() {
   const dir = (x, u = '°') => (Math.abs(x) < 0.05 ? '0' + u : Math.abs(x).toFixed(1) + u + (x > 0 ? ' R' : ' L'));
   const conf = f.n >= 6 && f.rms < 3 ? 'Good track' : f.n >= 3 ? 'Fair track' : 'Weak track';
   el.innerHTML = `<div class="card">
-    <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(sim.total)}</h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
+    <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(sim.carry)} <span class="hsub">carry</span></h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
+    <p class="mut small" style="margin:2px 0 0">${fd(sim.total)} total with roll · ${fside(sim.totalLateral)} where it finished</p>
     <canvas class="plot" id="plot" height="150" style="margin:10px 0"></canvas>
     <div class="grid3">
       ${M(fd(sim.carry), 'carry')}${M(fd(sim.total), 'total')}${M(fside(sim.totalLateral), 'offline')}
@@ -199,9 +199,11 @@ function results() {
     const shot = addShot({ clubId: club.id, source: 'camera', launch: T.res.L, measured: m, fit: { rms: f.rms, n: f.n, view: S.settings.view }, ...T.tags });
     const ad = parseFloat($('#ad', el)?.value);
     if (isFinite(ad)) { setActualManual(shot, fromU(ad), fromU(parseFloat($('#al', el).value) || 0)); changed(); }
-    toast('Shot saved'); again();
+    toast(`Saved · ${club.name} ${fd(sim.carry)} carry`); again();
     if (S.settings.autoRearm && T.src === 'live' && T.cap && T.ball && (S.settings.view === 'faceon' || T.target) && !round()) arm();
-    if (round()) emit('goto', 'play');
+    if (round()) return emit('goto', 'play');
+    // show the session row this shot just changed; keep the live camera in view while it is running
+    renderSessionCard($('#tsess', view()), { flash: club.id, scroll: !T.cap });
   };
 }
 function again() { T.frames = null; T.obs = []; T.res = null; T.det = null; $('#tres', view()).innerHTML = ''; if (T.src === 'live' && T.cap) set('mark'); else if (T.src === 'file') { const v = $('#stage video', view()); v.hidden = false; v.controls = true; T.ball = T.target = null; set('scrub', ''); } else { T.src = null; set('idle', ''); } }
@@ -247,7 +249,8 @@ function draw() {
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
-  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.msg || '';
+  big.textContent = T.step === 'mark' ? (!T.ball ? 'Tap the ball' : S.settings.view === 'dtl' && !T.target ? 'Now tap your target' : '') : T.step === 'idle' ? T.msg || 'Camera off — start it or import a clip below' : T.msg || '';
+  $('#stage', v).classList.toggle('idle', T.step === 'idle');
 }
 
 function controls() {
@@ -255,15 +258,16 @@ function controls() {
   const B = (id, label, cls = '', dis = false) => `<button class="btn ${cls}" id="${id}" ${dis ? 'disabled' : ''}>${label}</button>`;
   let h = '';
   if (T.step === 'idle') h = `<div class="row">${B('cam', '🎥 Start camera', 'pri grow')}${B('imp', 'Import video', 'grow')}</div>
-    <div class="card" style="margin-top:10px"><h3>How it works</h3><ol class="steps"><li>Set the phone down so it can see the ball and its flight.</li><li>Tap the ball (and your target) on screen, then arm it.</li><li>Swing. The app catches impact, traces the ball and estimates where it finished.</li><li>Tell it where the ball really ended up — every confirmation makes the next estimate better.</li></ol></div>`;
+    <details class="card howto" style="margin-top:10px"${S.shots.length ? '' : ' open'}><summary><h3>How it works</h3></summary><ol class="steps"><li>Set the phone down so it can see the ball and its flight.</li><li>Tap the ball (and your target) on screen, then arm it.</li><li>Swing. The app catches impact, traces the ball and estimates where it finished.</li><li>Tell it where the ball really ended up — every confirmation makes the next estimate better.</li></ol></details>`;
   else if (T.step === 'mark') h = `<div class="row">${T.src === 'live' ? B('arm', 'Arm', 'pri grow', !ready) : B('an', 'Analyse shot', 'pri grow', !ready)}${B('re', 'Re-mark', '', !T.ball)}${T.src === 'live' ? B('stop', 'Stop') : B('imp', 'Other clip')}</div>`;
   else if (T.step === 'armed' || T.step === 'rec') h = `<div class="row">${B('dis', 'Disarm', 'grow')}${B('stop', 'Stop camera')}</div>`;
   else if (T.step === 'scrub') h = `<p class="mut small">Pause the clip <b>just before impact</b>, check the two settings, then continue.</p><div class="grid2">
       <label class="f"><span>Frames per second in the file</span><select id="ffps">${[24, 30, 60, 120, 240].map((x) => `<option ${x === s.fileFps ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Slow-motion</span><select id="fslow">${[[1, 'Normal speed'], [2, '2× slow'], [4, '4× slow'], [8, '8× slow']].map(([x, n]) => `<option value="${x}" ${x === s.slowmo ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <div class="row">${B('use', 'Impact is about here →', 'pri grow')}${B('cam', 'Live camera')}</div>`;
-  else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" aria-label="Video frame" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="width:64px;text-align:right"></span></div>
-      <div class="row" style="margin-top:6px"><span class="mut small grow">Wrong track? Tap the ball in a frame to correct it.</span>${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
+  else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" aria-label="Video frame" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="min-width:76px;text-align:right;white-space:nowrap"></span></div>
+      <p class="mut small" style="margin:6px 0 8px">Wrong track? Slide to a frame after impact and tap the ball to correct it.</p>
+      <div class="row tools">${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
   el.innerHTML = h;
   const on1 = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };
   on1('cam', startCam); on1('imp', () => $('#tfile', view()).click()); on1('arm', arm); on1('stop', stopCam);
@@ -374,16 +378,28 @@ async function shareImage() {
   if (!canReplay()) return;
   stopReplay();
   const o = replayOpts(); await drawFinal(o);
-  const r = await shareBlob(await canvasBlob(o.canvas), `caddie-cam-${Date.now()}.png`);
-  if (r === 'downloaded') toast('Image saved'); else if (r === 'failed') toast('Could not create the image');
+  const blob = await canvasBlob(o.canvas);
+  if (!blob) return toast('Could not create the image');
+  shareSheet(prepareShare(blob, `caddie-cam-${Date.now()}.png`), 'image');
 }
 async function shareVideo() {
   if (!canReplay() || RP) return;
   const c = $('#ov', view()); toast('Recording replay…', 4000);
   const blob = await recordCanvas(c, () => replay()?.done);
   if (!blob || !blob.size) return toast('Video recording is not supported in this browser');
-  const r = await shareBlob(blob, `caddie-cam-${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`);
-  if (r === 'downloaded') toast('Video saved');
+  shareSheet(prepareShare(blob, `caddie-cam-${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`), 'video');
+}
+/** The file is ready: preview it, and let a fresh tap open the share sheet (or save it). */
+function shareSheet(p, kind) {
+  const url = URL.createObjectURL(p.blob);
+  const media = kind === 'video' ? `<video src="${url}" controls playsinline muted loop autoplay class="sharepv"></video>` : `<img src="${url}" alt="Shot tracer image" class="sharepv">`;
+  const el = sheet(`<h2>Share ${kind}</h2>${media}
+    <div class="row" style="margin-top:10px">${p.canShare ? '<button class="btn pri grow" id="shnow">Share…</button>' : ''}<button class="btn ${p.canShare ? '' : 'pri '}grow" id="shsave">Save to device</button></div>
+    ${p.canShare ? '' : '<p class="mut small" style="margin-top:6px">This browser can\'t share files directly — save it, then share from your photos or files.</p>'}`, { onClose: () => setTimeout(() => URL.revokeObjectURL(url), 1000) });
+  const sn = $('#shnow', el);
+  if (sn) sn.onclick = () => { shareNow(p).then((r) => { if (r === 'shared') el.close(); else if (r === 'error') toast('Sharing failed — try Save to device'); }); };
+  $('#shsave', el).onclick = () => { downloadBlob(p.blob, p.name); toast(kind === 'video' ? 'Video saved' : 'Image saved'); el.close(); };
+  (sn || $('#shsave', el)).focus();
 }
 // test hook extras: drive the capture state machine (status bar, cues) without a camera
 Object.assign(window.__caddie, { set, replay, leaveTrack });

@@ -26,18 +26,58 @@ export function toast(msg, ms = 2600) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-/** Bottom sheet / modal. Returns the sheet element; call .close() to dismiss. Escape closes; focus moves in and back. */
+/**
+ * Make a non-button element (a list row) behave like a button: focusable, announced as a button,
+ * activated by click, Enter or Space. Prefer real <button>s; use this for rich rows.
+ */
+export function pressable(el, fn, label) {
+  el.setAttribute('role', 'button'); el.tabIndex = 0;
+  if (label) el.setAttribute('aria-label', label);
+  el.onclick = fn;
+  el.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); fn(e); } };
+  return el;
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** A selector that finds "the same" element again after its view re-rendered (id, or a data-* key). */
+function refindSelector(el) {
+  if (!el || el === document.body || !el.getAttribute) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  for (const a of el.attributes) if (a.name.startsWith('data-')) return `[${a.name}="${CSS.escape(a.value)}"]`;
+  return null;
+}
+
+/**
+ * Bottom sheet / modal. Returns the sheet element; call .close() to dismiss. Escape closes, Tab is kept
+ * inside the sheet, and focus returns to the control that opened it (found again if the view re-rendered).
+ */
 export function sheet(html, { onClose } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
   wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" tabindex="-1"><button class="sheet-x" aria-label="Close">✕</button>${html}</div>`;
-  const el = wrap.firstElementChild, back = document.activeElement;
+  const el = wrap.firstElementChild, back = document.activeElement, backSel = refindSelector(back);
   const h = el.querySelector('h2'); if (h) { h.id ||= 'sh' + uid(); el.setAttribute('aria-labelledby', h.id); }
-  const key = (e) => { if (e.key === 'Escape' && wrap.isConnected && wrap === [...document.querySelectorAll('.sheet-wrap')].pop()) { e.stopPropagation(); el.close(); } };
+  const top = () => wrap === [...document.querySelectorAll('.sheet-wrap')].pop();
+  const key = (e) => {
+    if (!wrap.isConnected || !top()) return;
+    if (e.key === 'Escape') { e.stopPropagation(); el.close(); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...el.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null || x === document.activeElement);
+    if (!f.length) { e.preventDefault(); el.focus(); return; }
+    const first = f[0], last = f[f.length - 1], a = document.activeElement;
+    if (!el.contains(a)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+    else if (e.shiftKey && (a === first || a === el)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+  };
   el.close = () => {
     if (!wrap.isConnected) return;
     wrap.remove(); document.removeEventListener('keydown', key, true); onClose?.();
-    if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+    const restore = () => {
+      if (document.querySelector('.sheet-wrap') && document.activeElement && document.activeElement !== document.body) return; // another sheet took over
+      const t = back && back.isConnected ? back : backSel ? document.querySelector(backSel) : null;
+      if (t && typeof t.focus === 'function') t.focus({ preventScroll: true });
+    };
+    restore(); requestAnimationFrame(restore); // again after a re-render the close may have triggered
   };
   wrap.addEventListener('click', (e) => { if (e.target === wrap) el.close(); });
   $('.sheet-x', el).onclick = el.close;

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sessionStart, sessionSummary, rangeShots, dispersion, SESSION_IDLE_MS } from '../public/golf/js/session.js';
-import { timedPath, pathUntil, replayClock, pickMime } from '../public/golf/js/replay.js';
+import { sessionStart, sessionSummary, rangeShots, dispersion, niceTicks, SESSION_IDLE_MS } from '../public/golf/js/session.js';
+import { timedPath, pathUntil, replayClock, pickMime, prepareShare, shareNow } from '../public/golf/js/replay.js';
 import { makeCamera, projectFlight, focalPx } from '../public/golf/js/fit.js';
 
 const GOLF = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'golf');
@@ -141,4 +141,42 @@ test('golf/sw.js precaches the app shell: every js/*.js, and only files that exi
   const man = JSON.parse(readFileSync(join(GOLF, 'manifest.webmanifest'), 'utf8'));
   for (const i of man.icons) assert.ok(list.includes(i.src), `manifest icon ${i.src} is not precached`);
   assert.ok(man.icons.some((i) => i.type === 'image/png'), 'manifest has a PNG icon');
+});
+
+// ---- dispersion plot axis ---------------------------------------------------------------
+test('niceTicks: 1/2/5 steps inside the range, about the requested count', () => {
+  assert.deepEqual(niceTicks(143, 178, 3), [150, 160, 170]);
+  assert.deepEqual(niceTicks(0, 100, 4), [0, 20, 40, 60, 80, 100]);
+  assert.deepEqual(niceTicks(-17.25, 17.25, 4), [-10, 0, 10]);
+  assert.deepEqual(niceTicks(-23, 23, 4), [-20, -10, 0, 10, 20]);
+  assert.deepEqual(niceTicks(0.1, 0.9, 4), [0.2, 0.4, 0.6, 0.8]);
+  for (const [lo, hi] of [[0, 1], [12, 13], [95, 260], [-3, 3], [140, 140]]) {
+    const t = niceTicks(lo, hi, 4);
+    assert.ok(t.length >= 1 && t.length <= 9, `${lo}..${hi} -> ${t}`);
+    for (const x of t) assert.ok(x >= Math.min(lo, hi) - 1e-9 && x <= Math.max(lo, hi) + 1e-9 || lo === hi, `${x} outside ${lo}..${hi}`);
+    const steps = t.slice(1).map((x, i) => +(x - t[i]).toFixed(9));
+    assert.ok(new Set(steps).size <= 1, 'evenly spaced');
+    if (steps[0]) assert.match(String(steps[0] / 10 ** Math.floor(Math.log10(steps[0]))), /^(1|2|5)$/);
+  }
+  assert.deepEqual(niceTicks(NaN, 5), []);
+});
+
+// ---- share: the share sheet must open straight from the tap ------------------------------
+test('prepareShare/shareNow: navigator.share is called synchronously from the click', async () => {
+  const calls = [];
+  const nav = { canShare: ({ files }) => files[0].type === 'image/png', share: (d) => { calls.push(d); return Promise.resolve(); } };
+  const p = prepareShare(new Blob(['x'], { type: 'image/png' }), 'shot.png', nav);
+  assert.equal(p.canShare, true); assert.equal(p.file.name, 'shot.png');
+  const pr = shareNow(p, nav);
+  assert.equal(calls.length, 1, 'share() ran before shareNow returned (still inside the user gesture)');
+  assert.equal(calls[0].files[0], p.file);
+  assert.equal(await pr, 'shared');
+  // cancelled / failed / unsupported
+  assert.equal(await shareNow(p, { share: () => Promise.reject(Object.assign(new Error('x'), { name: 'AbortError' })) }), 'cancelled');
+  assert.equal(await shareNow(p, { share: () => { throw new Error('NotAllowed'); } }), 'error');
+  const v = prepareShare(new Blob(['x'], { type: 'video/webm' }), 'shot.webm', nav);
+  assert.equal(v.canShare, false);
+  assert.equal(await shareNow(v, nav), 'unsupported');
+  assert.equal(prepareShare(new Blob(['x']), 'a', {}).canShare, false, 'no Web Share API');
+  assert.equal(prepareShare(new Blob(['x']), 'a', { share() {}, canShare() { throw new Error('bad'); } }).canShare, false);
 });

@@ -66,3 +66,18 @@ export function dispersion(points) {
   const good = points.filter((p) => !p.bad), tot = good.map((p) => p.total), lt = good.map((p) => p.lateral);
   return { n: good.length, mean: mean(tot) ?? 0, sd: sd(tot), latMean: mean(lt) ?? 0, latSd: sd(lt), points };
 }
+
+/**
+ * "Nice" axis ticks (multiples of 1, 2 or 5 × 10^k) inside [lo, hi], aiming for about `count` intervals.
+ * Used for the dispersion plot's distance and left/right axes.
+ */
+export function niceTicks(lo, hi, count = 4) {
+  if (!isFinite(lo) || !isFinite(hi)) return [];
+  if (hi < lo) [lo, hi] = [hi, lo];
+  if (hi === lo) return [lo];
+  const span = hi - lo, raw = span / Math.max(1, count), mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).reduce((b, s) => (Math.abs(Math.log(s / raw)) < Math.abs(Math.log(b / raw)) ? s : b));
+  const out = [];
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(+(k * step).toFixed(10));
+  return out;
+}
