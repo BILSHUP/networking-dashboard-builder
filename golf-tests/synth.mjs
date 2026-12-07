@@ -26,7 +26,9 @@ function texture(w, h, seed, cell = 6) {
  *      skyLevel, ballLevel, dupEvery (repeat every Nth frame), club (bool),
  *      camera moves (all per frame, starting from frame 0): pan [px, px] (the phone turns), dolly (px of
  *      sideways parallax at the bottom row: the phone moves sideways, near ground slides more than the far
- *      background), roll (radians), zoom (scale factor, e.g. 1.003), bob (px amplitude of a walking bounce) }
+ *      background), roll (radians), zoom (scale factor, e.g. 1.003), bob (px amplitude of a walking bounce),
+ *      whip [frame, px/frame²] (a pan that speeds up), rs (rolling-shutter skew, fraction of the frame's motion),
+ *      texAmp / treeAmp (texture strength of grass / trees; small = flat, hard to align) }
  */
 export function renderReal(cam, truth, o = {}) {
   const W = o.W ?? 960, H = o.H ?? 540, fps = o.fps ?? 60, pre = o.pre ?? 10, post = o.post ?? 30, t0frac = o.t0frac ?? 0.5;
@@ -37,8 +39,8 @@ export function renderReal(cam, truth, o = {}) {
   const horizon = Math.round(H * 0.42), tex = texture(Math.ceil(W * 1.6) + 80, Math.ceil(H * 1.6) + 80, 99), tex2 = texture(W + 80, H + 80, 7, 2);
   const bgAt = (x, y) => {
     if (y < horizon - 40) return sky - (horizon - y) * 0.06 + tex(x, y) * 4; // bright, nearly flat sky
-    if (y < horizon) return 60 + tex(x * 1.5, y * 1.5) * 70 + tex2(x, y) * 30; // trees: busy texture
-    return 85 + tex(x, y) * 35 + tex2(x, y) * 18; // grass
+    if (y < horizon) return 60 + (tex(x * 1.5, y * 1.5) * 70 + tex2(x, y) * 30) * (o.treeAmp ?? 1); // trees: busy texture
+    return 85 + (tex(x, y) * 35 + tex2(x, y) * 18) * (o.texAmp ?? 1); // grass
   };
   const frames = [], truthPts = [], shake = [], moves = [];
   let sx = 0, sy = 0;
@@ -77,7 +79,10 @@ export function renderReal(cam, truth, o = {}) {
     if (cov) for (let k = 0; k < f.length; k++) if (cov[k]) f[k] = f[k] * (1 - Math.min(1, cov[k])) + ballV * Math.min(1, cov[k]);
     const g = new Uint8Array(W * H);
     const mv = { tx: sx + (o.pan?.[0] ?? 0) * i, ty: sy + (o.pan?.[1] ?? 0) * i + (o.bob ?? 0) * Math.sin(i * 0.7), d: (o.dolly ?? 0) * i, rot: (o.roll ?? 0) * i, z: (o.zoom ?? 1) ** i };
-    if (mv.d || mv.rot || mv.z !== 1) warpInPlace(f, W, H, mv, horizon, bgAt);
+    // rolling shutter: rows are read top to bottom, so a moving camera skews the picture
+    if (o.rs) { const pm = moves[moves.length - 1]; mv.rs = pm ? [(mv.tx - pm.tx) * o.rs, (mv.ty - pm.ty) * o.rs] : [0, 0]; }
+    if (o.whip) { const k = Math.max(0, i - o.whip[0]); mv.tx += o.whip[1] * k * k * 0.5; } // pan that accelerates from frame whip[0]
+    if (mv.d || mv.rot || mv.z !== 1 || mv.rs) warpInPlace(f, W, H, mv, horizon, bgAt);
     else if (mv.tx || mv.ty) shiftInPlace(f, W, H, mv.tx, mv.ty, bgAt);
     shake.push([-sx, -sy]); moves.push(mv);
     sx += gauss(r) * (o.shake ?? 0); sy += gauss(r) * (o.shake ?? 0);
@@ -114,7 +119,8 @@ export function cameraMap(m, W, H, horizon, x, y) {
 function warpInPlace(f, W, H, m, horizon, bgAt) {
   const src = new Float32Array(f);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const [X, Y] = cameraMap(m, W, H, horizon, x, y);
+    let [X, Y] = cameraMap(m, W, H, horizon, x, y);
+    if (m.rs) { const fr = y / H - 0.5; X += m.rs[0] * fr; Y += m.rs[1] * fr; }
     if (X < 0 || Y < 0 || X >= W - 1 || Y >= H - 1) { f[y * W + x] = bgAt(X + 40, Y + 40); continue; }
     const x0 = X | 0, y0 = Y | 0, fx = X - x0, fy = Y - y0, k = y0 * W + x0;
     f[y * W + x] = (src[k] * (1 - fx) + src[k + 1] * fx) * (1 - fy) + (src[k + W] * (1 - fx) + src[k + W + 1] * fx) * fy;

@@ -3,7 +3,8 @@
 //
 // Built for real phone footage, not just clean renders:
 //  - duplicated frames (variable-frame-rate clips, seeking past the real frame rate) are dropped first
-//  - hand shake is removed by estimating a sub-pixel global shift between neighbouring frames
+//  - camera motion (hand shake, a pan, roll, zoom, a camera moving sideways with parallax) is followed
+//    with a motion field: a grid of sub-pixel tile shifts, measured against a keyframe so it does not drift
 //  - auto-exposure / flicker is removed by matching the neighbours' brightness to the frame
 //  - thresholds come from each frame's own noise level instead of a fixed number
 //  - a motion-blurred ball (a faint streak) is found with hysteresis + merging of nearby fragments,
@@ -39,82 +40,6 @@ function sad(a, b, w, h, dx, dy, k, step, box) {
   }
   return n ? s / n : 1e9;
 }
-const parab = (l, c, r) => { const den = l - 2 * c + r; return den > 1e-9 ? Math.max(-0.5, Math.min(0.5, (0.5 * (l - r)) / den)) : 0; };
-
-/**
- * Global translation of frame b relative to frame a: a(x,y) ≈ gain * b(x+dx, y+dy).
- * The picture is cut into tiles. A coarse search on a 4x-downsampled image proposes shifts (plus "no
- * shift"); every tile then checks the proposals at full resolution and votes for the one that fits it
- * best. A big moving golfer only wins the tiles it covers, so the still background decides. The winning
- * shift is refined to sub-pixel accuracy on the tiles that voted for it.
- */
-export function estimateShift(fa, fb, W, H, maxShift = 16, hint = null) {
-  const A = small(fa, W, H), B = small(fb, W, H), gain = A.m / Math.max(1, B.m);
-  const R = Math.ceil(maxShift / A.f), TX = 4, TY = 3, m = maxShift + 2;
-  const tiles = [];
-  for (let ty = 0; ty < TY; ty++) for (let tx = 0; tx < TX; tx++) {
-    const cb = [R + Math.floor((tx * (A.w - 2 * R)) / TX), R + Math.floor((ty * (A.h - 2 * R)) / TY), R + Math.floor(((tx + 1) * (A.w - 2 * R)) / TX), R + Math.floor(((ty + 1) * (A.h - 2 * R)) / TY)];
-    const fbx = [m + Math.floor((tx * (W - 2 * m)) / TX), m + Math.floor((ty * (H - 2 * m)) / TY), m + Math.floor(((tx + 1) * (W - 2 * m)) / TX), m + Math.floor(((ty + 1) * (H - 2 * m)) / TY)];
-    tiles.push({ cb, fb: fbx });
-  }
-  // 1. proposals from the coarse search
-  const props = [[0, 0]];
-  for (const t of tiles) {
-    let best = [0, 0], bs = Infinity;
-    // with a hint (the previous frame's shift) only look nearby: hand shake changes slowly
-    const hx = hint ? Math.round(hint.dx / A.f) : 0, hy = hint ? Math.round(hint.dy / A.f) : 0, Rs = hint ? 1 : R;
-    for (let dy = hy - Rs; dy <= hy + Rs; dy++) for (let dx = hx - Rs; dx <= hx + Rs; dx++) {
-      if (Math.abs(dx) > R || Math.abs(dy) > R) continue;
-      const v = sad(A.d, B.d, A.w, A.h, dx, dy, gain, 1, t.cb); if (v < bs) { bs = v; best = [dx, dy]; }
-    }
-    const p = [best[0] * A.f, best[1] * A.f];
-    if (!props.some((q) => q[0] === p[0] && q[1] === p[1])) props.push(p);
-  }
-  // 2. every tile refines each proposal at full resolution and votes
-  const a = fa.g, b = fb.g;
-  const descend = (box, x, y) => {
-    const memo = new Map(), at = (dx, dy) => { const k = dx * 1000 + dy; if (!memo.has(k)) memo.set(k, sad(a, b, W, H, dx, dy, gain, 3, box)); return memo.get(k); };
-    for (let it = 0; it < 6; it++) {
-      let bx = x, by = y, bv = at(x, y);
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = at(x + dx, y + dy); if (v < bv) { bv = v; bx = x + dx; by = y + dy; } }
-      if (bx === x && by === y) break; x = bx; y = by;
-    }
-    return { x, y, v: at(x, y) };
-  };
-  const votes = new Map();
-  for (const t of tiles) {
-    const r = props.map((p) => descend(t.fb, p[0], p[1])).sort((p, q) => p.v - q.v);
-    const zero = r.find((q) => q.x === 0 && q.y === 0)?.v ?? sad(a, b, W, H, 0, 0, gain, 3, t.fb);
-    // a flat tile (sky) shows no evidence either way: it votes "no shift" but takes no part in refining
-    if (zero - r[0].v < 0.4 && !(r[0].x === 0 && r[0].y === 0)) { add(votes, 0, 0, { ...t, flat: true }); continue; }
-    add(votes, r[0].x, r[0].y, t);
-  }
-  let win = null;
-  for (const v of votes.values()) if (!win || v.tiles.length > win.tiles.length) win = v;
-  const use = win.tiles.filter((t) => !t.flat);
-  if (!use.length) return { dx: 0, dy: 0, gain, residual: 0 };
-  // 3. integer descent + sub-pixel refinement on the winning tiles
-  const memo = new Map(), at = (dx, dy) => { const k = dx * 1000 + dy; if (!memo.has(k)) { let s = 0; for (const t of use) s += sad(a, b, W, H, dx, dy, gain, 2, t.fb); memo.set(k, s / use.length); } return memo.get(k); };
-  const mid = (k) => { const v = use.map((t) => t[k]).sort((p, q) => p - q); return v[v.length >> 1]; };
-  let x = mid('vx'), y = mid('vy');
-  for (let it = 0; it < 6; it++) {
-    let bx = x, by = y, bv = at(x, y);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = at(x + dx, y + dy); if (v < bv) { bv = v; bx = x + dx; by = y + dy; } }
-    if (bx === x && by === y) break; x = bx; y = by;
-  }
-  const c = at(x, y);
-  return { dx: x + parab(at(x - 1, y), c, at(x + 1, y)), dy: y + parab(at(x, y - 1), c, at(x, y + 1)), gain, residual: c };
-}
-function add(votes, x, y, t) {
-  t = { ...t, vx: x, vy: y };
-  for (const v of votes.values()) if (Math.abs(v.x - x) <= 1 && Math.abs(v.y - y) <= 1) { v.tiles.push(t); return; }
-  votes.set(x * 1000 + y, { x, y, tiles: [t] });
-}
-
-// ---- camera motion field ----------------------------------------------------------------------
-// One global shift cannot describe a pan with roll, a zoom, or a camera moving sideways (near grass slides
-// faster than far trees: parallax). A field is a coarse grid of shifts, one per tile, read between tile
-// centres by bilinear interpolation. Convention: a(x, y) ≈ gain * b(x + u(x, y), y + v(x, y)).
 
 /** Solve the small dense system M x = r (Gaussian elimination with partial pivoting). */
 function solve(M, r) {
@@ -132,49 +57,79 @@ function solve(M, r) {
 const BASIS = [(x, y) => 1, (x, y) => x, (x, y) => y, (x, y) => x * y, (x, y) => x * x, (x, y) => y * y];
 
 /**
- * Robust smooth surface through tile measurements: start from the median, then affine, then quadratic,
- * each time dropping tiles that disagree (a swinging golfer, a flag, the club). Returns the model values at
- * every tile and which tiles agreed with it.
+ * Precision-weighted least-squares surface through the tiles in `use`: quadratic when they span at least
+ * 3 rows and 3 columns, affine with 2, else a constant. Returns the model at every tile (or null).
  */
-function robustSurface(px, py, val, ok) {
+function fitSurface(px, py, val, sd, use, maxNb = 6) {
+  if (!use.length) return null;
+  const sp = Math.min(new Set(use.map((i) => py[i])).size, new Set(use.map((i) => px[i])).size);
+  const nb = maxNb === 6 && sp >= 3 && use.length >= 12 ? 6 : maxNb >= 3 && sp >= 2 && use.length >= 4 ? 3 : 1;
+  const M = Array.from({ length: nb }, () => new Array(nb).fill(0)), r = new Array(nb).fill(0);
+  for (const i of use) { const w = 1 / (sd[i] * sd[i] + 0.0025), b = BASIS.slice(0, nb).map((f) => f(px[i], py[i])); for (let a = 0; a < nb; a++) { r[a] += w * b[a] * val[i]; for (let c = 0; c < nb; c++) M[a][c] += w * b[a] * b[c]; } }
+  for (let a = 1; a < nb; a++) M[a][a] += 1e-3 * M[0][0]; // a touch of ridge: no wild curvature from few tiles
+  const co = solve(M, r);
+  if (!co) return null;
+  const out = new Float64Array(val.length);
+  for (let i = 0; i < val.length; i++) { let v = 0; for (let a = 0; a < nb; a++) v += co[a] * BASIS[a](px[i], py[i]); out[i] = v; }
+  return out;
+}
+
+/**
+ * Robust smooth surface through tile measurements: start from the biggest cluster of agreeing tiles (not
+ * the median: a repeating texture can scatter wrong matches widely), then affine, then quadratic, each time
+ * dropping tiles that disagree (a swinging golfer, a flag, the club). Tiles are weighted by their precision
+ * (sd), so faint texture still counts a little. The quadratic is only used when the trusted tiles span
+ * enough rows and columns to pin it down. Returns the model at every tile and which tiles agreed with it.
+ */
+function robustSurface(px, py, val, sd) {
   const n = val.length, idx = [];
-  for (let i = 0; i < n; i++) if (ok[i]) idx.push(i);
+  for (let i = 0; i < n; i++) if (sd[i] < 0.5) idx.push(i);
   const model = new Float64Array(n), inl = new Uint8Array(n);
   if (!idx.length) return { model, inl, n: 0 };
   const med = (a) => { const s = [...a].sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
-  let m0 = med(idx.map((i) => val[i]));
-  model.fill(m0);
+  const wt = (i) => 1 / (sd[i] * sd[i] + 0.0025);
+  // largest cluster: the value with the most (precision-weighted) tiles within 1 px of it
+  let seed = val[idx[0]], sw = -1;
+  for (const i of idx) { let w = 0; for (const j of idx) if (Math.abs(val[j] - val[i]) <= 1) w += Math.min(wt(j), 100); if (w > sw) { sw = w; seed = val[i]; } }
+  model.fill(med(idx.filter((j) => Math.abs(val[j] - seed) <= 1).map((j) => val[j])));
   let use = idx;
-  for (const nb of [1, 3, 6, 6]) {
+  for (const nb0 of [3, 6, 6]) {
     const res = idx.map((i) => Math.abs(val[i] - model[i]));
     const sig = 1.4826 * med(use.map((i) => Math.abs(val[i] - model[i])));
-    const thr = Math.max(nb === 1 ? 1.5 : 0.5, 3 * sig);
-    const next = idx.filter((_, j) => res[j] <= thr);
-    if (next.length < Math.max(3, nb + 2)) break;
+    const thr = Math.min(2, Math.max(0.5, 3 * sig));
+    const next = idx.filter((i, j) => res[j] <= Math.max(thr, 3 * sd[i]));
+    if (next.length < 3) break;
     use = next;
-    if (use.length < nb * 2) continue;
-    const M = Array.from({ length: nb }, () => new Array(nb).fill(0)), r = new Array(nb).fill(0);
-    for (const i of use) { const b = BASIS.slice(0, nb).map((f) => f(px[i], py[i])); for (let a = 0; a < nb; a++) { r[a] += b[a] * val[i]; for (let c = 0; c < nb; c++) M[a][c] += b[a] * b[c]; } }
-    const co = nb === 1 ? [med(use.map((i) => val[i]))] : solve(M, r);
-    if (!co) continue;
-    for (let i = 0; i < n; i++) { let s = 0; for (let a = 0; a < nb; a++) s += co[a] * BASIS[a](px[i], py[i]); model[i] = s; }
+    const m = fitSurface(px, py, val, sd, use, nb0);
+    if (m) model.set(m);
   }
   const sig = 1.4826 * med(use.map((i) => Math.abs(val[i] - model[i])));
-  const thr = Math.max(0.5, 3 * sig);
-  for (const i of idx) if (Math.abs(val[i] - model[i]) <= thr) inl[i] = 1;
+  const thr = Math.min(2, Math.max(0.5, 3 * sig));
+  let k = 0;
+  for (const i of idx) if (Math.abs(val[i] - model[i]) <= Math.max(thr, 3 * sd[i])) { inl[i] = 1; k++; }
   return { model, inl, n: use.length };
 }
 
 /**
- * Standard error of an LK shift along x and y. Sensor noise inflates the gradient sums by about n*σ²/2
- * (σ² ≈ s2/2, the mismatch being the difference of two noisy frames), which would make flat sky look
- * textured; take that share out before judging.
+ * One Lucas-Kanade step from the gradient sums, solving for the shift AND a brightness offset: on a smooth
+ * ramp (sky) a small brightness change looks exactly like a vertical shift, so without the offset a faint
+ * gradient would give a confident wrong answer; with it, such tiles come out imprecise. Returns the step
+ * and its standard error along x and y. Sensor noise inflates the gradient sums by about n*σ²/2
+ * (σ² ≈ s2/2, the mismatch being the difference of two noisy frames); that share is taken out before
+ * judging the precision, or flat sky would look textured.
  */
-function lkPrecision(sxx, sxy, syy, s2, n) {
-  const nz = (n * s2) / 4, xx = sxx - nz, yy = syy - nz, det = xx * yy - sxy * sxy;
-  if (xx <= 0 || yy <= 0 || det <= 1e-9) return { sdx: xx > 0 && xx * 4 > yy ? Math.sqrt(s2 / xx) : 9, sdy: yy > 0 && yy * 4 > xx ? Math.sqrt(s2 / yy) : 9 };
-  return { sdx: Math.sqrt((s2 * yy) / det), sdy: Math.sqrt((s2 * xx) / det) };
+function lkSolve(q) {
+  if (q.n < 20) return null;
+  const M = [[q.sxx, q.sxy, q.sx], [q.sxy, q.syy, q.sy], [q.sx, q.sy, q.n]];
+  const d = solve(M.map((r) => r.slice()), [q.bx, q.by, q.be]);
+  if (!d || !Number.isFinite(d[0]) || !Number.isFinite(d[1])) return null;
+  const s2 = Math.max(1e-6, (q.ee - d[0] * q.bx - d[1] * q.by - d[2] * q.be) / Math.max(1, q.n - 3));
+  const nz = (q.n * s2) / 4, C = [[q.sxx - nz, q.sxy, q.sx], [q.sxy, q.syy - nz, q.sy], [q.sx, q.sy, q.n]];
+  const ix = solve(C.map((r) => r.slice()), [1, 0, 0]), iy = solve(C.map((r) => r.slice()), [0, 1, 0]);
+  const sdx = ix && ix[0] > 0 ? Math.sqrt(s2 * ix[0]) : 9, sdy = iy && iy[1] > 0 ? Math.sqrt(s2 * iy[1]) : 9;
+  return { ddx: d[0], ddy: d[1], sdx, sdy };
 }
+const lkSums = () => ({ sxx: 0, sxy: 0, syy: 0, sx: 0, sy: 0, bx: 0, by: 0, be: 0, ee: 0, n: 0 });
 
 /**
  * Lucas-Kanade refinement of one tile's shift from an integer start: solve for the small step that makes
@@ -192,24 +147,22 @@ function lkRefine(a, b, W, H, box, dx, dy, gain, step = 3) {
   let c = 0, mi = 0; for (; mi < 64; mi++) { c += hist[mi]; if (c * 2 >= hn) break; }
   const cut = Math.max(6, 3 * 1.4826 * (mi + 0.5));
   for (let it = 0; it < 2; it++) {
-    let sxx = 0, sxy = 0, syy = 0, bx = 0, by = 0, n = 0, ee = 0;
+    const q = lkSums();
     const ix = Math.floor(ux), iy = Math.floor(uy), fx = ux - ix, fy = uy - iy;
     const w00 = (1 - fx) * (1 - fy) * gain, w10 = fx * (1 - fy) * gain, w01 = (1 - fx) * fy * gain, w11 = fx * fy * gain;
     for (let y = ya; y < yb; y += step) {
       for (let x = xa; x < xb; x += step) {
-        const k = y * W + x, q = (y + iy) * W + x + ix;
-        const e = a[k] - (b[q] * w00 + b[q + 1] * w10 + b[q + W] * w01 + b[q + W + 1] * w11);
+        const k = y * W + x, j = (y + iy) * W + x + ix;
+        const e = a[k] - (b[j] * w00 + b[j + 1] * w10 + b[j + W] * w01 + b[j + W + 1] * w11);
         if (e > cut || e < -cut) continue;
         const gx = (a[k + 1] - a[k - 1]) * 0.5, gy = (a[k + W] - a[k - W]) * 0.5;
-        sxx += gx * gx; sxy += gx * gy; syy += gy * gy; bx += gx * e; by += gy * e; ee += e * e; n++;
+        q.sxx += gx * gx; q.sxy += gx * gy; q.syy += gy * gy; q.sx += gx; q.sy += gy; q.bx += gx * e; q.by += gy * e; q.be += e; q.ee += e * e; q.n++;
       }
     }
-    const det = sxx * syy - sxy * sxy;
-    if (n < 20 || det <= 1e-6) return { dx, dy, sdx: 9, sdy: 9 };
-    // a(p) ≈ gain*b(p+d+δ) ≈ gain*b(p+d) + ∇a·δ  →  (Σ g gᵀ) δ = Σ g e
-    const ddx = (syy * bx - sxy * by) / det, ddy = (sxx * by - sxy * bx) / det;
-    const s2 = ee / Math.max(1, n - 2);
-    ({ sdx, sdy } = lkPrecision(sxx, sxy, syy, s2, n));
+    // a(p) ≈ gain*b(p+d+δ) + c ≈ gain*b(p+d) + ∇a·δ + c
+    const st = lkSolve(q);
+    if (!st) return { dx, dy, sdx: 9, sdy: 9 };
+    const { ddx, ddy } = st; ({ sdx, sdy } = st);
     if (Math.abs(ddx) > 1.5 || Math.abs(ddy) > 1.5) return { dx, dy, sdx: 9, sdy: 9 };
     ux += ddx; uy += ddy;
     // stay inside the safe range for the unclamped bilinear reads above
@@ -223,7 +176,7 @@ function lkWarp(a, b, W, H, box, cx, cy, h, J, gain, step = 3) {
   const xa = Math.max(1, box[0]), xb = Math.min(W - 1, box[2]), ya = Math.max(1, box[1]), yb = Math.min(H - 1, box[3]);
   let ox = 0, oy = 0, cut = Infinity, sdx = 9, sdy = 9;
   for (let it = 0; it < 4; it++) {
-    let sxx = 0, sxy = 0, syy = 0, bx = 0, by = 0, n = 0, ee = 0;
+    const q = lkSums();
     const es = it === 0 ? new Uint32Array(64) : null; let en = 0;
     for (let y = ya; y < yb; y += it === 0 ? 4 : step) for (let x = xa; x < xb; x += it === 0 ? 4 : step) {
       const X = x + h[0] + J[0] * (x - cx) + J[1] * (y - cy) + ox, Y = y + h[1] + J[2] * (x - cx) + J[3] * (y - cy) + oy;
@@ -232,17 +185,25 @@ function lkWarp(a, b, W, H, box, cx, cy, h, J, gain, step = 3) {
       if (es) { const q = Math.abs(e); es[q > 63 ? 63 : q | 0]++; en++; continue; }
       if (e > cut || e < -cut) continue;
       const gx = (a[k + 1] - a[k - 1]) * 0.5, gy = (a[k + W] - a[k - W]) * 0.5;
-      sxx += gx * gx; sxy += gx * gy; syy += gy * gy; bx += gx * e; by += gy * e; ee += e * e; n++;
+      q.sxx += gx * gx; q.sxy += gx * gy; q.syy += gy * gy; q.sx += gx; q.sy += gy; q.bx += gx * e; q.by += gy * e; q.be += e; q.ee += e * e; q.n++;
     }
     if (es) { let c = 0, mi = 0; for (; mi < 64; mi++) { c += es[mi]; if (c * 2 >= en) break; } cut = Math.max(6, 3 * 1.4826 * (mi + 0.5)); continue; }
-    const det = sxx * syy - sxy * sxy;
-    if (n < 20 || det <= 1e-6) return null;
-    const ddx = (syy * bx - sxy * by) / det, ddy = (sxx * by - sxy * bx) / det, s2 = ee / Math.max(1, n - 2);
-    ({ sdx, sdy } = lkPrecision(sxx, sxy, syy, s2, n));
+    const st = lkSolve(q);
+    if (!st) return null;
+    const { ddx, ddy } = st; ({ sdx, sdy } = st);
     ox += ddx; oy += ddy;
     if (Math.hypot(ox, oy) > 2.5) return null;
   }
   return { dx: h[0] + ox, dy: h[1] + oy, sdx, sdy };
+}
+
+/** Mean absolute gradient of a tile of the downsampled image is tiny: nothing to align on. */
+function flatTile(A, box) {
+  let s = 0, n = 0;
+  for (let y = Math.max(1, box[1]); y < Math.min(A.h - 1, box[3]); y++) for (let x = Math.max(1, box[0]); x < Math.min(A.w - 1, box[2]); x++) {
+    const k = y * A.w + x; s += Math.abs(A.d[k + 1] - A.d[k - 1]) + Math.abs(A.d[k + A.w] - A.d[k - A.w]); n++;
+  }
+  return !n || s / n < 0.5;
 }
 
 /**
@@ -256,7 +217,7 @@ export function estimateField(fa, fb, W, H, o = {}) {
   const GX = o.gx ?? 8, GY = o.gy ?? 6, maxShift = o.maxShift ?? 24, hint = o.hint || null;
   const A = small(fa, W, H), B = small(fb, W, H), gain = A.m / Math.max(1, B.m), f = A.f, R = Math.ceil(maxShift / f);
   const tw = W / GX, th = H / GY, nT = GX * GY, a = fa.g, b = fb.g;
-  const mu = new Float64Array(nT), mv = new Float64Array(nT), okU = new Uint8Array(nT), okV = new Uint8Array(nT), px = [], py = [];
+  const mu = new Float64Array(nT), mv = new Float64Array(nT), sdU = new Float64Array(nT).fill(9), sdV = new Float64Array(nT).fill(9), px = [], py = [];
   for (let ty = 0; ty < GY; ty++) for (let tx = 0; tx < GX; tx++) {
     const t = ty * GX + tx, cx = (tx + 0.5) * tw, cy = (ty + 0.5) * th;
     px.push((cx - W / 2) / W); py.push((cy - H / 2) / H);
@@ -269,9 +230,17 @@ export function estimateField(fa, fb, W, H, o = {}) {
       const J = [(hxp[0] - h[0]) / 10, (hyp[0] - h[0]) / 10, (hxp[1] - h[1]) / 10, (hyp[1] - h[1]) / 10];
       if (Math.max(Math.abs(J[0]), Math.abs(J[1]), Math.abs(J[2]), Math.abs(J[3])) * Math.max(tw, th) > 1) {
         const lw = lkWarp(a, b, W, H, fbx, cx, cy, h, J, gain);
-        if (lw) { mu[t] = lw.dx; mv[t] = lw.dy; okU[t] = lw.sdx < 0.12 ? 1 : 0; okV[t] = lw.sdy < 0.12 ? 1 : 0; continue; }
+        if (lw) { mu[t] = lw.dx; mv[t] = lw.dy; sdU[t] = lw.sdx; sdV[t] = lw.sdy; continue; }
       }
     }
+    // with a hint known to be close (o.goodHint), try a direct sub-pixel fit from it first: when that pins
+    // the tile down, no search is needed
+    if (hint && o.goodHint) {
+      const lk0 = lkRefine(a, b, W, H, fbx, Math.round(h[0]), Math.round(h[1]), gain);
+      if (Math.max(lk0.sdx, lk0.sdy) < 0.1 && Math.hypot(lk0.dx - h[0], lk0.dy - h[1]) < 1.5) { mu[t] = lk0.dx; mv[t] = lk0.dy; sdU[t] = lk0.sdx; sdV[t] = lk0.sdy; continue; }
+    }
+    // a flat tile (clear sky) carries no information: searching it would only waste time
+    if (flatTile(A, cbx)) continue;
     // coarse search
     const hx = Math.round(h[0] / f), hy = Math.round(h[1] / f), Rs = hint ? 2 : R;
     let best = [hx, hy], bs = Infinity;
@@ -281,7 +250,7 @@ export function estimateField(fa, fb, W, H, o = {}) {
     // full-resolution descent from the coarse winner and from the hint (or no motion). A repeating
     // texture (a fence, mown stripes, a tiled test pattern) matches equally well at several shifts: the
     // far one must then win clearly, or the expected shift is kept.
-    const memo = new Map(), at = (dx, dy, st = 3) => { const k = (dx * 1000 + dy) * 4 + st; if (!memo.has(k)) memo.set(k, sad(a, b, W, H, dx, dy, gain, st, fbx)); return memo.get(k); };
+    const memo = new Map(), at = (dx, dy, st = 4) => { const k = (dx * 1000 + dy) * 4 + st; if (!memo.has(k)) memo.set(k, sad(a, b, W, H, dx, dy, gain, st, fbx)); return memo.get(k); };
     const descend = (x, y) => {
       for (let it = 0; it < 8; it++) {
         let bx = x, by = y, bv = at(x, y);
@@ -290,26 +259,34 @@ export function estimateField(fa, fb, W, H, o = {}) {
       }
       return [x, y, at(x, y)];
     };
-    const near = descend(Math.round(h[0]), Math.round(h[1])), far = descend(best[0] * f, best[1] * f);
+    const near = descend(Math.round(h[0]), Math.round(h[1])), far = best[0] === hx && best[1] === hy ? near : descend(best[0] * f, best[1] * f);
     const pick = far[2] < near[2] * 0.85 - 0.3 ? far : near;
     const x = pick[0], y = pick[1];
     // sub-pixel: a few Lucas-Kanade steps on the tile, ignoring pixels that do not fit (the ball, the
     // golfer's edge); the same sums say how precisely each axis is pinned down
     const lk = lkRefine(a, b, W, H, fbx, x, y, gain);
     mu[t] = lk.dx; mv[t] = lk.dy;
-    okU[t] = lk.sdx < 0.12 ? 1 : 0; okV[t] = lk.sdy < 0.12 ? 1 : 0;
+    sdU[t] = lk.sdx; sdV[t] = lk.sdy;
   }
-  const su = robustSurface(px, py, mu, okU), sv = robustSurface(px, py, mv, okV);
+  // fit the surface to what the hint did not predict: that part is small and nearly uniform, so tiles that
+  // matched the wrong repeat of a pattern stand out clearly even when the field itself varies a lot (parallax)
+  const hu = new Float64Array(nT), hv = new Float64Array(nT);
+  if (hint) for (let t = 0; t < nT; t++) { const tx = t % GX, ty = (t - tx) / GX, h = fieldAt(hint, (tx + 0.5) * tw, (ty + 0.5) * th); hu[t] = h[0]; hv[t] = h[1]; }
+  const su = robustSurface(px, py, mu.map((v, t) => v - hu[t]), sdU), sv = robustSurface(px, py, mv.map((v, t) => v - hv[t]), sdV);
+  const okU = (t) => sdU[t] < 0.12, okV = (t) => sdV[t] < 0.12;
+  // tiles without a trustworthy measurement take a surface through the agreeing tiles' own values (not the
+  // hint: a hint error at a tile that never gets measured, e.g. new scenery entering at the frame edge
+  // during a pan, would otherwise feed back into itself frame after frame)
+  const tr = (s) => { const a = []; for (let t = 0; t < nT; t++) if (s.inl[t]) a.push(t); return a; };
+  const fu = fitSurface(px, py, mu, sdU, tr(su)), fv = fitSurface(px, py, mv, sdV, tr(sv));
   const U = new Float32Array(nT), V = new Float32Array(nT);
-  const fb0 = (s, i, h) => (s.n ? s.model[i] : h);
   for (let t = 0; t < nT; t++) {
-    const tx = t % GX, ty = (t - tx) / GX, h = hint ? fieldAt(hint, (tx + 0.5) * tw, (ty + 0.5) * th) : [0, 0];
-    U[t] = okU[t] && su.inl[t] ? mu[t] : fb0(su, t, h[0]);
-    V[t] = okV[t] && sv.inl[t] ? mv[t] : fb0(sv, t, h[1]);
+    U[t] = okU(t) && su.inl[t] ? mu[t] : fu ? fu[t] : hu[t];
+    V[t] = okV(t) && sv.inl[t] ? mv[t] : fv ? fv[t] : hv[t];
   }
   // Sky: no texture, and a quadratic surface extrapolated upward runs wild. The sky is as far away as the
   // skyline, so it moves like the skyline row plus that row's own roll/zoom (similarity) continued upward.
-  const gu = (t) => okU[t] && su.inl[t], gv = (t) => okV[t] && sv.inl[t], good = (t) => gu(t) && gv(t);
+  const gu = (t) => okU(t) && su.inl[t], gv = (t) => okV(t) && sv.inl[t], good = (t) => gu(t) && gv(t);
   let rs = -1;
   for (let ty = 0; ty < GY && rs < 0; ty++) { let c = 0; for (let tx = 0; tx < GX; tx++) c += good(ty * GX + tx); if (c >= 2) rs = ty; }
   if (rs > 0) {
@@ -323,7 +300,8 @@ export function estimateField(fa, fb, W, H, o = {}) {
       if (!gv(t)) V[t] = b0 + kv * x + ku * dy;
     }
   }
-  return { GX, GY, tw, th, u: U, v: V, gain, n: Math.min(su.n, sv.n), dbg: o.debug ? { okU, okV, iu: su.inl, iv: sv.inl, mu, mv } : null };
+  let nu = 0, nv = 0; for (let t = 0; t < nT; t++) { nu += gu(t); nv += gv(t); }
+  return { GX, GY, tw, th, u: U, v: V, gain, n: Math.min(nu, nv), dbg: o.debug ? { sdU, sdV, iu: su.inl, iv: sv.inl, mu, mv } : null };
 }
 
 /** Field value (u, v) at pixel (x, y): bilinear between tile centres, flat beyond the outer ones. */
@@ -338,20 +316,6 @@ export function fieldAt(F, x, y) {
     F.v[k] * w00 + F.v[k + 1] * w10 + F.v[k + F.GX] * w01 + F.v[k + F.GX + 1] * w11];
 }
 
-/** Per-pixel maps of a field (sign -1 for the reverse direction), for warping a whole frame. */
-function fieldMaps(F, W, H, sign = 1) {
-  const u = new Float32Array(W * H), v = new Float32Array(W * H);
-  // the field is bilinear between tile centres: interpolate once per row at the tile columns, then along x
-  const cu = new Float32Array(F.GX), cv = new Float32Array(F.GX);
-  for (let y = 0; y < H; y++) {
-    for (let i = 0; i < F.GX; i++) { const q = fieldAt(F, (i + 0.5) * F.tw, y); cu[i] = q[0] * sign; cv[i] = q[1] * sign; }
-    for (let x = 0; x < W; x++) {
-      const gx = x / F.tw - 0.5, x0 = Math.max(0, Math.min(F.GX - 2, Math.floor(gx))), fx = gx - x0, k = y * W + x;
-      u[k] = cu[x0] * (1 - fx) + cu[x0 + 1] * fx; v[k] = cv[x0] * (1 - fx) + cv[x0 + 1] * fx;
-    }
-  }
-  return { u, v };
-}
 
 /** Field of "first a, then b": p -> p + a(p) -> ... + b(p + a(p)). Either may be null (no motion). */
 function composeField(A, B) {
@@ -385,37 +349,57 @@ function fieldMoves(F) {
 }
 
 /**
- * Camera motion through a clip, chained frame to frame (so a long pan never needs one huge search).
- * F[i]: frame i relative to frame i-1 (content at p in frame i is at p + F[i](p) in frame i-1).
- * D[i]: frame i relative to frame 0, as a displacement grid on the same tiles.
+ * Camera motion through a clip, measured lazily (only as far as the detector asks).
+ * D[i]: frame i relative to the keyframe chain back to frame 0 (content at p in frame i is at p + D[i](p)
+ * in frame 0), measured directly against a keyframe so it does not drift; the keyframe moves on when the
+ * picture has shifted too far for good overlap. F[i]: frame i relative to frame i-1 (used to line up
+ * neighbours for the candidate search, where the freshest, most similar picture gives the best match).
  * toRef/fromRef convert a point between frame i's pixels and frame 0's (the shake-free coordinates).
  */
 export function trackCamera(frames, W, H, o = {}) {
-  const n = frames.length, F = [null], D = [null];
-  const moving = o.moving !== false;
-  // after a long move the first frame no longer overlaps well: measure against a newer keyframe instead
-  let key = 0; const keys = [0];
-  if (moving) for (let i = 1; i < n; i++) {
-    const Fi = estimateField(frames[i], frames[i - 1], W, H, { hint: F[i - 1], gx: o.gx, gy: o.gy });
+  const n = frames.length, F = [null], D = [null], keys = [0], inv = [];
+  const moving = o.moving !== false, minN = o.minTiles ?? 8;
+  let key = 0, done = 0;
+  const step = (i) => {
+    // neighbour first (search around the previous frame's motion: camera motion changes slowly), then the
+    // keyframe, searched only near what the chain through the neighbour predicts
+    const vel = F[i - 1];
+    const Fi = estimateField(frames[i], frames[i - 1], W, H, { hint: vel, gx: o.gx, gy: o.gy });
     F.push(Fi);
-    const chain = composeField(Fi, D[i - 1]); // frame i -> frame 0 through frame i-1
-    // chaining adds each step's small error; measuring against the keyframe directly does not drift
-    const hint = key ? composeField(chain, inverseOf(D[key])) : chain;
-    const G = estimateField(frames[i], frames[key], W, H, { hint, gx: o.gx, gy: o.gy, maxShift: 8 });
-    let Di = chain;
-    if (G.n >= 12) Di = key ? composeField(G, D[key]) : G;
+    const chain = composeField(Fi, D[i - 1]);
+    let Di = chain, G = null;
+    if (key !== i - 1) {
+      const hint = key ? composeField(chain, inverseOf(D[key])) : chain;
+      G = estimateField(frames[i], frames[key], W, H, { hint, gx: o.gx, gy: o.gy, goodHint: true });
+      if (G.n >= minN) Di = key ? composeField(G, D[key]) : G;
+    }
     D.push(Di); keys.push(key);
-    const big = medAbs(key ? G : Di);
-    if (G.n < 12 || big > 0.1 * Math.max(W, H)) key = i;
-  }
-  const toRef = (i, x, y) => { if (!moving || !i) return [x, y]; const q = fieldAt(D[i], x, y); return [x + q[0], y + q[1]]; };
+    let big = 0; const K = G && G.n >= minN ? G : Fi;
+    for (let t = 0; t < K.u.length; t++) big = Math.max(big, Math.abs(K.u[t]) / K.tw, Math.abs(K.v[t]) / K.th);
+    // a tile that has moved most of its own size since the keyframe has lost much of its overlap; a
+    // keyframe that no longer matches at all (golfer filling the view) is replaced by this frame
+    if ((G && G.n < minN) || big > (o.keyMove ?? 0.8)) key = i;
+  };
+  const ensure = (i) => { if (!moving) return; i = Math.min(i, n - 1); while (done < i) step(++done); };
+  if (o.eager) ensure(n - 1);
+  const toRef = (i, x, y) => { if (!moving || !i) return [x, y]; ensure(i); const q = fieldAt(D[i], x, y); return [x + q[0], y + q[1]]; };
   const fromRef = (i, X, Y) => {
     if (!moving || !i) return [X, Y];
+    ensure(i);
     let x = X, y = Y;
     for (let it = 0; it < 4; it++) { const q = fieldAt(D[i], x, y); x = X - q[0]; y = Y - q[1]; }
     return [x, y];
   };
-  return { moving, F, D, keys, toRef, fromRef, move: (i, j, x, y) => (i === j ? [x, y] : fromRef(j, ...toRef(i, x, y))), maps: (i, sign) => fieldMaps(F[i], W, H, sign) };
+  return {
+    moving, F, D, keys, toRef, fromRef, ensure,
+    move: (i, j, x, y) => (i === j ? [x, y] : fromRef(j, ...toRef(i, x, y))),
+    /** field aligning frame i's neighbour to frame i: i(p) ≈ neighbour(p + f(p)); dir -1 = previous, +1 = next */
+    toNeighbour: (i, dir) => {
+      ensure(i + Math.max(0, dir));
+      if (dir < 0) return F[i];
+      return inv[i + 1] || (inv[i + 1] = inverseOf(F[i + 1]));
+    },
+  };
 }
 
 /** Bilinear sample of g at (x,y), clamped. */
@@ -429,11 +413,11 @@ function bil(g, W, H, x, y) {
 /** Robust noise level (sigma) of a difference image a - k*b(shifted), from a sparse sample (histogram median). */
 function diffSigma(a, b, W, H, sh) {
   const hist = new Uint32Array(256);
-  const shifted = !!sh.map || Math.abs(sh.dx) > 0.2 || Math.abs(sh.dy) > 0.2;
+  const shifted = !!sh.field || Math.abs(sh.dx) > 0.2 || Math.abs(sh.dy) > 0.2;
   let n = 0;
   for (let k = 7; k < a.length; k += 53) {
     let bv;
-    if (sh.map) { const x = k % W, y = (k - x) / W; bv = bil(b, W, H, x + sh.map.u[k], y + sh.map.v[k]); }
+    if (sh.field) { const x = k % W, y = (k - x) / W, q = fieldAt(sh.field, x, y); bv = bil(b, W, H, x + q[0], y + q[1]); }
     else if (shifted) { const x = k % W, y = (k - x) / W; bv = bil(b, W, H, x + sh.dx, y + sh.dy); } else bv = b[k];
     hist[Math.min(255, Math.round(Math.abs(a[k] - sh.gain * bv)))]++; n++;
   }
@@ -486,7 +470,13 @@ export function findImpact(frames, W, H, ball, r = 4, from = 1, cam = null) {
   // then refine by a small sub-pixel local search. A moving camera with parallax (a gimbal shot, a
   // hand-held phone) moves the ground near the ball differently from the background.
   const pos = [], sc = [];
-  let px = ball[0], py = ball[1], accept = Infinity;
+  let px = ball[0], py = ball[1], accept = Infinity, T = null, nj = from;
+  const thr = () => {
+    if (T != null) return T;
+    const pre = sc.slice(from, from + 5).sort((a, b) => a - b);
+    const base = pre[0] || 0, spread = (pre[pre.length - 1] || 0) - base;
+    return (T = Math.max(8, base * 2.5 + 5, base + spread * 2 + 4));
+  };
   const moving = !!cam && cam.moving;
   for (let i = 0; i < frames.length; i++) {
     if (moving && i > 0) [px, py] = cam.move(i - 1, i, px, py);
@@ -504,12 +494,9 @@ export function findImpact(frames, W, H, ball, r = 4, from = 1, cam = null) {
     if (best < accept) { px = bxp; py = byp; } // still the ball: follow it; otherwise keep predicting
     pos.push([px, py]); sc.push(best);
     if (i === from + 4) { const pre = sc.slice(from).sort((a, b) => a - b); accept = Math.max(8, pre[pre.length - 1] * 1.6 + 3); }
-  }
-  const pre = sc.slice(from, from + 5).sort((a, b) => a - b);
-  const base = pre[0] || 0, spread = (pre[pre.length - 1] || 0) - base;
-  const thr = Math.max(8, base * 2.5 + 5, base + spread * 2 + 4);
-  for (let i = from; i < frames.length - 2; i++) {
-    if (sc[i] > thr && sc[i + 1] > thr * 0.7 && sc[i + 2] > thr * 0.7) return { index: i, score: sc[i], thr, pos, sc };
+    // the threshold is fixed once the first five frames are in; stop as soon as the impact is confirmed
+    // (a moving camera is only measured as far as it is needed)
+    if (i >= from + 4) for (; nj <= i - 2; nj++) if (sc[nj] > thr() && sc[nj + 1] > thr() * 0.7 && sc[nj + 2] > thr() * 0.7) return { index: nj, score: sc[nj], thr: thr(), pos, sc };
   }
   return null;
 }
@@ -573,11 +560,30 @@ function patchDiffAt(a, b, W, H, ax, ay, bx, by, r) {
 }
 
 /**
+ * A field read along one image row at a time: the tile-column values are interpolated once per row, after
+ * which each pixel is one linear blend (no per-pixel arrays: a phone has little memory to spare).
+ */
+function rowField(F, W) {
+  const cu = new Float32Array(F.GX), cv = new Float32Array(F.GX), u = new Float32Array(W), v = new Float32Array(W);
+  return {
+    u, v,
+    row(y) {
+      for (let i = 0; i < F.GX; i++) { const q = fieldAt(F, (i + 0.5) * F.tw, y); cu[i] = q[0]; cv[i] = q[1]; }
+      for (let x = 0; x < W; x++) {
+        const gx = x / F.tw - 0.5, x0 = gx < 0 ? 0 : gx >= F.GX - 2 ? F.GX - 2 : gx | 0, fx = gx - x0;
+        u[x] = cu[x0] + (cu[x0 + 1] - cu[x0]) * fx; v[x] = cv[x0] + (cv[x0 + 1] - cv[x0]) * fx;
+      }
+    },
+  };
+}
+
+/**
  * Candidate "fast small things" in frame i: pixels that differ from BOTH the previous and next frame
  * in the same direction. A ball in flight occupies a spot for one frame only; the golfer and club move
  * slowly enough to mostly cancel, and whatever is left forms blobs too big to pass the area filter.
  *
- * o.prev / o.next: { dx, dy, gain } alignment of the neighbours to this frame (from estimateShift).
+ * o.prev / o.next: { dx, dy, gain, field? } alignment of the neighbours to this frame: one shift, or a camera
+ * motion field (estimateField) where neighbour(p + field(p)) lines up with this frame at p.
  * o.threshold: fixed contrast threshold; by default it is k * the frame's own difference noise.
  */
 export function candidates(frames, i, W, H, o = {}) {
@@ -586,18 +592,24 @@ export function candidates(frames, i, W, H, o = {}) {
   const sp = o.prev || { dx: 0, dy: 0, gain: sampleMean(g) / Math.max(1, sampleMean(P.g)) };
   const sn = o.next || { dx: 0, dy: 0, gain: sampleMean(g) / Math.max(1, sampleMean(N.g)) };
   const p = P.g, nx = N.g;
-  // o.prev.map / o.next.map: per-pixel alignment (a camera motion field) instead of one shift
-  const mP = sp.map, mN = sn.map;
-  const shP = !!mP || Math.abs(sp.dx) > 0.2 || Math.abs(sp.dy) > 0.2, shN = !!mN || Math.abs(sn.dx) > 0.2 || Math.abs(sn.dy) > 0.2;
+  // o.prev.field / o.next.field: alignment by a camera motion field (see estimateField) instead of one shift
+  const fP = sp.field, fN = sn.field;
+  const shP = !!fP || Math.abs(sp.dx) > 0.2 || Math.abs(sp.dy) > 0.2, shN = !!fN || Math.abs(sn.dx) > 0.2 || Math.abs(sn.dy) > 0.2;
+  const rP = fP && rowField(fP, W), rN = fN && rowField(fN, W);
   const sig = Math.max(diffSigma(g, p, W, H, sp), diffSigma(g, nx, W, H, sn));
-  const T = o.threshold ?? Math.max(7, 3.8 * sig), TL = Math.max(4, T * 0.5);
+  // The floor matters on clean, compressed footage: a ball streak against a flat sky can be only 5-6 grey
+  // levels darker (4K downscaled, 24 fps), and video compression leaves such a sky with almost no noise.
+  const T = o.threshold ?? Math.max(4.5, 3.8 * sig), TL = Math.max(2.7, T * 0.5);
   // edges leave residue after sub-pixel alignment / compression: demand more contrast on strong edges
   const edgeK = (shP || shN) ? 0.45 : 0.15;
   const mask = new Float32Array(W * H), seed = new Uint8Array(W * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+  for (let y = 1; y < H - 1; y++) {
+    if (rP) rP.row(y);
+    if (rN) rN.row(y);
+    for (let x = 1; x < W - 1; x++) {
     const k = y * W + x;
-    const pv = mP ? bil(p, W, H, x + mP.u[k], y + mP.v[k]) : shP ? bil(p, W, H, x + sp.dx, y + sp.dy) : p[k];
-    const nv = mN ? bil(nx, W, H, x + mN.u[k], y + mN.v[k]) : shN ? bil(nx, W, H, x + sn.dx, y + sn.dy) : nx[k];
+    const pv = rP ? bil(p, W, H, x + rP.u[x], y + rP.v[x]) : shP ? bil(p, W, H, x + sp.dx, y + sp.dy) : p[k];
+    const nv = rN ? bil(nx, W, H, x + rN.u[x], y + rN.v[x]) : shN ? bil(nx, W, H, x + sn.dx, y + sn.dy) : nx[k];
     const a = g[k] - sp.gain * pv, b = g[k] - sn.gain * nv;
     let m = 0;
     if (a > TL && b > TL) m = Math.min(a, b); else if (a < -TL && b < -TL) m = Math.min(-a, -b); else continue;
@@ -606,6 +618,7 @@ export function candidates(frames, i, W, H, o = {}) {
     if (m <= TL) continue;
     mask[k] = m;
     if (m > T) seed[k] = 1;
+    }
   }
   // hysteresis connected components: a blob needs at least one strong pixel, grows through weak ones
   let blobs = [];
@@ -763,11 +776,10 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   let stab = o.stabilize !== false;
   if (stab && o.stabilize !== true) {
     const n = frames.length, probe = [...new Set([2, n >> 2, n >> 1, (3 * n) >> 2, n - 1])].filter((i) => i > 0 && i < n);
-    stab = probe.some((i) => fieldMoves(estimateField(frames[i], frames[0], W, H)));
+    stab = probe.some((i) => fieldMoves(estimateField(frames[i], frames[0], W, H, { gx: 4, gy: 3, maxShift: 12 })));
   }
-  let cam = trackCamera(frames, W, H, { moving: stab });
-  // tiny motion is snapped to none, so a still shot is treated exactly as still
-  if (cam.moving && !cam.D.some((d) => d && fieldMoves(d))) cam = trackCamera(frames, W, H, { moving: false });
+  // (measured lazily: only as far into the clip as the detector looks)
+  const cam = trackCamera(frames, W, H, { moving: stab });
   const shaky = cam.moving;
   const from = o.from ?? 1;
   const imp = o.impactIndex != null ? { index: keep.indexOf(o.impactIndex) >= 0 ? keep.indexOf(o.impactIndex) : o.impactIndex } : findImpact(frames, W, H, ball, r, from, cam);
@@ -783,8 +795,8 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
     // neighbours aligned to frame i: i(p) ≈ gain * prev(p + F[i](p)), and next by the reverse of F[i+1]
     let prev, next;
     if (cam.moving) {
-      if (i > 0) prev = { dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i - 1]), map: cam.maps(i, 1) };
-      if (i + 1 < frames.length) next = { dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i + 1]), map: cam.maps(i + 1, -1) };
+      if (i > 0) prev = { dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i - 1]), field: cam.toNeighbour(i, -1) };
+      if (i + 1 < frames.length) next = { dx: 0, dy: 0, gain: mean[i] / Math.max(1, mean[i + 1]), field: cam.toNeighbour(i, 1) };
     }
     candsAll.push(candidates(frames, i, W, H, {
       threshold: o.threshold, prev, next,
@@ -811,12 +823,14 @@ export function detectShot(allFrames, W, H, ball, o = {}) {
   for (let j = 0; j < tries && j < maxFrames - 2; j++) {
     const ij = iA + j, tS = frames[ij - 1].t;
     if (!gone(ij) && (j < tries - 1 || best)) continue;
-    const ballS = cam.toRef(ij - 1, ...restAt(ij - 1)); // rest spot, shake-free coords
+    // rest spot in shake-free coords (restAt stops following at iA-1, so convert from that frame's pixels)
+    const ballS = cam.toRef(imp.pos ? Math.min(ij - 1, iA - 1) : ij - 1, ...restAt(ij - 1));
     const res = linkTrack(stAll.slice(j), timesAll.slice(j), ballS, tS, { dirOk, minStart: Math.max(4, r * 1.2), maxStart: 0.4 * Math.max(W, H), ballR: r, W, H, withScore: true });
     if (res.pts.length && (!best || res.score > best.score + 0.5)) best = { ...res, j };
   }
   const j = best ? best.j : 0, i0 = iA + j, tStill = frames[i0 - 1].t;
   const pts = best ? best.pts : [], cands = candsAll.slice(j), times = timesAll.slice(j);
-  const obs = pts.map((p) => ({ t: times[p.k] - tStill, u: p.x, v: p.y, frame: keep[i0 + p.k] }));
+  // u,v: shake-free (first frame) pixels, for the launch fit; x,y: where the ball is in that frame's own picture
+  const obs = pts.map((p) => { const q = cam.fromRef(i0 + p.k, p.x, p.y); return { t: times[p.k] - tStill, u: p.x, v: p.y, x: q[0], y: q[1], frame: keep[i0 + p.k] }; });
   return { impact: keep[i0], tStill, frameGap: frames[i0].t - tStill, obs, cands, candFrames: cands.map((_, k) => keep[i0 + k]), quality: { dropped: allFrames.length - frames.length, shaky, n: obs.length } };
 }

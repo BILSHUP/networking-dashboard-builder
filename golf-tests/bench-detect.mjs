@@ -30,8 +30,9 @@ export function runScenario(name, o, view = 'dtl', seed = 5) {
   const truth = { ballSpeed: 50, vla: 19, hla: view === 'dtl' ? 3 : 0, spin: 5500, spinAxis: 0 };
   const fps = o.fps ?? (view === 'dtl' ? 60 : 120);
   const clip = renderReal(cam, truth, { ball, fps, seed, ballR: view === 'dtl' ? 3 : 2.2, ...o, fps });
+  const t0 = Date.now();
   const d = detectShot(clip.frames, W, H, ball, { view, hand: 'R', ballR: o.ballR ?? 3 });
-  const row = { name, view, impactOk: false, n: 0, onBall: 0, dVla: NaN, dHla: NaN };
+  const row = { name, view, impactOk: false, n: 0, onBall: 0, dVla: NaN, dHla: NaN, ms: Date.now() - t0 };
   if (d.error) return row;
   // impact frame index in the deduped/raw stream: compare times rather than indices
   const tImp = clip.frames[d.impact].t, tTrue = (clip.impact) / fps;
