@@ -71,3 +71,5 @@ details.more { margin-top: 8px; } details.more > summary { cursor: pointer; colo
 details.more > .grid3 { margin-top: 4px; }
 .land .chip { padding: 10px 14px; font-size: 14px; } .land input[type=number] { min-height: 44px; }
 .btn.link { background: none; border: none; color: var(--mut); text-decoration: underline; min-height: 44px; padding-left: 0; }
+
+.swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #0008; padding: 0; cursor: pointer; flex: none; } .swatch.on { outline: 2px solid #fff; outline-offset: 2px; }
