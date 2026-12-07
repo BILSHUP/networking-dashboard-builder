@@ -3,6 +3,7 @@ import { S, $, $$, esc, toast, sheet, changed, persist, saveNow, defaults, uid, 
 import { clubStats, expected, recommend, corrections, accuracy, strength } from './learn.js';
 import { insights } from './tips.js';
 import { shotSheet } from './ui-play.js';
+import { labelledShots, downloadLabelled, describeCor, isConfirmed, shownTotal } from './calib.js';
 
 // ---- Bag --------------------------------------------------------------------
 export function renderBag() {
@@ -46,8 +47,8 @@ function clubSheet(c) {
       <div class="metric"><b>${st.n >= 3 ? fside(st.latMean).replace(' ' + du(), '') : '–'}</b><span>average miss</span></div>
       <div class="metric"><b>${st.n ? Math.round(st.missLeft * 100) + ' / ' + Math.round(st.missRight * 100) + '%' : '–'}</b><span>miss left / right</span></div>
     </div>
-    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
-    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(s.actual?.total ?? s.predicted?.total)}${s.actual ? '' : '?'}</b></div>`).join('')}</div>` : ''}
+    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n && !cor.off ? ` From your marked shots, this club ${describeCor(cor).dist}; direction ${describeCor(cor).dir}.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
+    ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(shownTotal(s))}${isConfirmed(s) ? '' : '?'}</b></div>`).join('')}</div>` : ''}
     <h3 style="margin-top:14px">Club details</h3>
     <div class="grid3"><label class="f"><span>Name</span><input type="text" id="cn" value="${esc(c.name)}" maxlength="14"></label>
       <label class="f"><span>Loft °</span><input type="number" id="cl" value="${c.loft}" min="5" max="70" step="0.5"></label>
@@ -69,7 +70,7 @@ export function renderInsights() {
   const env = envFor(p && h?.pin ? bearing(p, h.pin) : null);
   const recs = recommend(S, d, env).slice(0, 3);
   const tips = insights(S), acc = accuracy(S), cor = corrections(S), str = strength(S);
-  const confirmed = S.shots.filter((s) => s.actual && !s.actual.excluded).length;
+  const confirmed = S.shots.filter((s) => isConfirmed(s) && !s.actual.excluded).length;
   const shapes = {}; for (const s of S.shots.slice(-60)) if (s.shape) shapes[s.shape] = (shapes[s.shape] || 0) + 1;
   const nSh = Object.values(shapes).reduce((a, b) => a + b, 0);
   v.innerHTML = `
@@ -87,12 +88,35 @@ export function renderInsights() {
       <div class="metric"><b>${acc.n >= 2 ? fdn(acc.mean) : '–'}</b><span>avg estimate error (${du()})</span></div>
     </div>
     ${acc.first != null && acc.n >= 6 ? `<p style="margin-top:8px">Estimate error: <b>${fd(acc.first)}</b> on your first confirmed shots → <b class="${acc.recent <= acc.first ? 'under' : 'over'}">${fd(acc.recent)}</b> on the most recent.</p>` : ''}
-    <p class="mut small" style="margin-top:8px">${cor.n ? `Camera model correction from ${cor.n} confirmed camera shots: distance ×${cor.distRatio.toFixed(2)}, direction ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}°.` : 'No confirmed camera shots yet — confirm where tracked shots finish to calibrate the camera model.'} ${str.n ? `Your distances run ${Math.round(str.value * 100)}% of the baseline for your skill setting; this is applied to clubs you haven't hit yet.` : ''}</p></div>`;
+    <p class="mut small" style="margin-top:8px">${cor.off ? 'Adjustments from your marked shots are turned off (Setup → Calibration).' : cor.n ? `Camera model correction from ${cor.n} confirmed camera shots: distance ×${cor.distRatio.toFixed(2)}, direction ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}°.` : 'No confirmed camera shots yet — confirm where tracked shots finish to calibrate the camera model.'} ${str.n ? `Your distances run ${Math.round(str.value * 100)}% of the baseline for your skill setting; this is applied to clubs you haven't hit yet.` : ''}</p></div>`;
   $('#cdist', v).onchange = (e) => { const x = parseFloat(e.target.value); if (x > 0) { caddieDist = fromU(x); renderInsights(); } };
   const up = $('#usepin', v); if (up) up.onclick = () => { caddieDist = null; renderInsights(); };
 }
 
 // ---- Setup ------------------------------------------------------------------
+// ---- Calibration: marked landings -> corrections + exportable test data ----------
+function calibCard() {
+  const s = S.settings, all = labelledShots(S), cam = labelledShots(S, { cameraOnly: true }), cor = corrections(S), d = describeCor(cor);
+  const since = s.corrSince ? cam.filter((x) => (x.actual.at || x.ts) >= s.corrSince).length : cam.length;
+  const rounds = S.rounds.filter((r) => all.some((x) => x.roundId === r.id)).sort((a, b) => b.ts - a.ts);
+  return `<div class="card"><h2>Calibration</h2>
+    <p class="mut small">After tracking a shot, tell the app where it really landed (Track → <i>Where did it really land?</i>). ${cam.length} tracked shot${cam.length === 1 ? '' : 's'} marked so far${s.corrSince ? `, ${since} since you started again` : ''}.</p>
+    <label class="f"><span>Use my marked shots to adjust estimates</span><select id="useCor"><option value="1" ${s.useCorrections !== false ? 'selected' : ''}>On</option><option value="0" ${s.useCorrections === false ? 'selected' : ''}>Off (camera only)</option></select></label>
+    ${s.useCorrections !== false && cor.n ? `<p class="small">Overall (all clubs): your ball ${d.dist}; direction ${d.dir}. Each club also learns its own — see it on the club in Bag.</p>` : ''}
+    <div class="row wrap" style="margin-top:6px"><button class="btn" id="lblc" ${all.length ? '' : 'disabled'}>Save as spreadsheet (CSV)</button><button class="btn" id="lblj" ${all.length ? '' : 'disabled'}>Full data for re-testing (JSON)</button></div>
+    ${rounds.length ? `<label class="f" style="margin-top:8px"><span>One round</span><select id="lblr" style="width:100%">${rounds.map((r) => `<option value="${esc(r.id)}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select></label><button class="btn" id="lblrgo">Export this round (CSV)</button>` : ''}
+    <p class="mut small" style="margin-top:8px">Includes a small picture and the camera info for each shot (${all.length} in total), for checking the tracker's accuracy.</p>
+    ${cam.length ? '<button class="btn link" id="corReset">Start the adjustments again…</button>' : ''}</div>`;
+}
+function wireCalib(v) {
+  const s = S.settings, ex = async (opts) => { const n = await downloadLabelled(S, opts); toast(n ? `Exported ${n} shot${n === 1 ? '' : 's'}` : 'No marked shots to export'); };
+  $('#useCor', v).onchange = (e) => { s.useCorrections = e.target.value === '1'; changed(); };
+  const j = $('#lblj', v); if (j) j.onclick = () => ex({ format: 'json' });
+  const c = $('#lblc', v); if (c) c.onclick = () => ex({ format: 'csv' });
+  const r = $('#lblrgo', v); if (r) r.onclick = () => ex({ roundId: $('#lblr', v).value, format: 'csv' });
+  const z = $('#corReset', v); if (z) z.onclick = () => { if (!confirm('Start the adjustments again from now? Your marked shots stay saved and still count for club distances and export.')) return; s.corrSince = Date.now(); changed(); toast('Adjustments start again from your next marked shot'); };
+}
+
 export function renderSettings() {
   const v = $('#view-settings'), s = S.settings;
   const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([val, n]) => `<option value="${val}" ${String(val) === String(cur) ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
@@ -107,6 +131,7 @@ export function renderSettings() {
     <label class="f"><span>Lens height above ground (m)</span><input type="number" id="camHeight" value="${s.camHeight}" min="0.05" max="3" step="0.05"></label>
     <label class="f"><span>Lens</span>${sel('eqFocal', [[13, 'Ultra-wide (0.5×)'], [24, 'Main, wide (24 mm)'], [26, 'Main (1×, 26 mm)'], [52, '2× tele'], [77, '3× tele']], s.eqFocal)}</label>
     <label class="f"><span>Analysis detail</span>${sel('procLong', [[640, 'Fast'], [960, 'Balanced'], [1280, 'Detailed (newer phones)']], s.procLong)}</label></div></div>
+  ${calibCard()}
   <div class="card"><h2>Your data</h2><p class="mut small">Everything is stored on this device only. ${S.shots.length} shots, ${S.rounds.length} rounds.</p>
     <div class="row wrap"><button class="btn" id="exp">Export backup</button><button class="btn" id="imp">Import backup</button><button class="btn bad" id="reset">Erase everything</button></div><input type="file" id="impf" accept="application/json" hidden></div>
   <p class="mut small center">Maps: Esri World Imagery · Course data © OpenStreetMap contributors · Weather: Open-Meteo</p>`;
@@ -115,6 +140,7 @@ export function renderSettings() {
   bind('useGps', (x) => { s.useGps = x === '1'; if (s.useGps) startGps(); else stopGps(); });
   bind('camDist', (x) => (s.camDist = Math.min(15, Math.max(1, parseFloat(x) || 3)))); bind('camHeight', (x) => (s.camHeight = Math.min(3, Math.max(0.05, parseFloat(x) || 1))));
   bind('eqFocal', (x) => (s.eqFocal = +x)); bind('procLong', (x) => (s.procLong = +x));
+  wireCalib(v);
   $('#exp', v).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `caddie-cam-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
   $('#imp', v).onclick = () => $('#impf', v).click();
   $('#impf', v).onchange = async (e) => {

@@ -49,6 +49,11 @@ export function makeCamera(o) {
       if (Z < 0.05) return null;
       return [cx + (f * (q[0] * rt[0] + q[1] * rt[1])) / Z, cy + (f * (q[0] * dn[0] + q[1] * dn[1] + q[2] * dn[2])) / Z, Z];
     },
+    /** World-space direction of the ray through pixel (u, v); inverse of project() up to scale. */
+    ray(u, v) {
+      const a = (u - cx) / f, b = (v - cy) / f;
+      return [fw[0] + a * rt[0] + b * dn[0], fw[1] + a * rt[1] + b * dn[1], fw[2] + a * rt[2] + b * dn[2]];
+    },
   };
 }
 

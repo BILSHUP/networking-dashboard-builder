@@ -1,5 +1,5 @@
 // App shell: tab navigation, conditions chip, boot.
-import { S, $, $$, on, live, round, curPos, startGps, refreshWeather, sheet, fspeed, metric } from './core.js';
+import { S, $, $$, on, live, toast, round, curPos, startGps, refreshWeather, sheet, fspeed, metric } from './core.js';
 import { airDensity } from './physics.js';
 import { renderPlay } from './ui-play.js';
 import { renderTrack } from './ui-track.js';
@@ -37,5 +37,6 @@ $('#wx').onclick = async () => {
     <p class="mut small" style="margin-top:8px">Air density ${rho.toFixed(3)} kg/m³ — the ball flies about ${Math.abs(Math.round((1.225 / rho - 1) * 45))}% ${rho < 1.225 ? 'further' : 'shorter'} than at sea level on a mild day. Wind is applied relative to each shot's aim line.</p>`);
 };
 
+addEventListener('caddie:savefail', () => toast('Phone storage is full — export a backup in Setup, then delete old rounds', 6000));
 if (S.settings.useGps && round()) startGps();
 show('play');
