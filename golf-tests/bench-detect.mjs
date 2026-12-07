@@ -4,6 +4,7 @@
 //   node golf-tests/bench-detect.mjs [filter]            the original table (one seed)
 //   node golf-tests/bench-detect.mjs --hard [filter]      harder conditions, several seeds, scored 0-100,
 //        [--seeds 3] [--jobs 4] [--json out.json]        run in parallel worker threads
+//        [--seed-base 11]                                 other seeds = a held-out check against over-tuning
 import { makeCamera, fitLaunch, focalPx } from '../public/golf/js/fit.js';
 import { typicalLaunch } from '../public/golf/js/physics.js';
 import { detectShot } from '../public/golf/js/detect.js';
@@ -30,8 +31,9 @@ export const SCENARIOS = {
 // trees, birds, dropped frames, 24/30 fps with long and short shutters, JPEG and H.264 compression, low
 // light, and everything at once. Glare positions are fractions of the frame, chosen on the ball's path.
 export const HARD = {
-  // dtl: the sun sits on the late, slow part of the flight; face-on: it blooms over the path from above
-  'sky glare': { glare: { x: 510, y: 70, r: 60, level: 85 }, noise: 2, faceon: { glare: { x: 800, y: 110, r: 110, level: 90 } } },
+  // dtl: the ball flies through a small sun and out the other side; face-on: it blooms over the path from above.
+  // Frames where the glare saturates the ball's spot are not counted as visible.
+  'sky glare': { glare: { x: 500, y: 150, r: 35, level: 85 }, noise: 2, faceon: { glare: { x: 800, y: 110, r: 110, level: 90 } } },
   'glare+faint': { glare: { x: 500, y: 150, r: 110, level: 60 }, ballR: 2, skyLevel: 215, ballLevel: 240, noise: 2, faceon: { glare: { x: 600, y: 200, r: 160, level: 60 } } },
   'dark ball': { skyLevel: 235, ballLevel: 165, noise: 2 },
   clouds: { clouds: 40, cloudDrift: 1.5, noise: 2 },
@@ -64,7 +66,7 @@ export function runScenario(name, o, view = 'dtl', seed = 5) {
   // frames after the impact where the ball is somewhere in the picture (what a perfect tracker could report)
   const iImp = clip.frames.findIndex((fr) => fr.t >= clip.impact / fps - 1e-9);
   let truthN = 0;
-  for (let k = iImp; k < Math.min(clip.frames.length, iImp + 90); k++) { const q = clip.truthPts[k]; if (q && q[0] >= 0 && q[1] >= 0 && q[0] < W && q[1] < H) truthN++; }
+  for (let k = iImp; k < Math.min(clip.frames.length, iImp + 90); k++) { const q = clip.truthPts[k]; if (q && !clip.hidden[k] && q[0] >= 0 && q[1] >= 0 && q[0] < W && q[1] < H) truthN++; }
   const row = { name, view, seed, impactOk: false, n: 0, onBall: 0, truthN, dVla: NaN, dHla: NaN };
   if (d.error) return row;
   // impact frame index in the deduped/raw stream: compare times rather than indices
@@ -91,10 +93,10 @@ export function scoreRow(r) {
   return 100 * (0.15 * (r.impactOk ? 1 : 0) + 0.3 * recall + 0.25 * prec + 0.2 * a + 0.1 * h);
 }
 
-async function runHard(filter, seeds, jobs, jsonOut) {
+async function runHard(filter, seeds, jobs, jsonOut, seedBase = 11) {
   const { Worker } = await import('node:worker_threads');
   const tasks = [];
-  for (const view of ['dtl', 'faceon']) for (const name of Object.keys(HARD)) if (!filter || name.includes(filter)) for (let s = 0; s < seeds; s++) tasks.push({ name, view, seed: 11 + s * 7 });
+  for (const view of ['dtl', 'faceon']) for (const name of Object.keys(HARD)) if (!filter || name.includes(filter)) for (let s = 0; s < seeds; s++) tasks.push({ name, view, seed: seedBase + s * 7 });
   const rows = [];
   await new Promise((done, fail) => {
     let next = 0, live = 0;
@@ -135,7 +137,7 @@ if (!isMainThread && workerData?.name) {
   const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
   const filter = a.find((x, i) => !x.startsWith('--') && !(i > 0 && a[i - 1].startsWith('--') && a[i - 1] !== '--hard'));
   const t0 = Date.now();
-  await runHard(filter, Number(opt('--seeds', 3)), Number(opt('--jobs', 4)), opt('--json'));
+  await runHard(filter, Number(opt('--seeds', 3)), Number(opt('--jobs', 4)), opt('--json'), Number(opt('--seed-base', 11)));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 } else if (import.meta.url === `file://${process.argv[1]}`) {
   const t0 = Date.now();

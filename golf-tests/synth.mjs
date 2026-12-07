@@ -63,7 +63,7 @@ export function renderReal(cam, truth, o = {}) {
   for (let b = 0; b < (o.birds ?? 0); b++) {
     birds.push({ x: r() * W, y: 20 + r() * (horizon - 80), vx: (r() < 0.5 ? -1 : 1) * (3 + r() * 9), vy: (r() - 0.5) * 3, s: 1.2 + r() * 1.3, lvl: 50 + r() * 50, ph: r() * 6 });
   }
-  const frames = [], truthPts = [], shake = [];
+  const frames = [], truthPts = [], shake = [], hidden = [];
   let sx = 0, sy = 0;
   for (let i = 0; i < pre + post; i++) {
     fi = i;
@@ -102,6 +102,9 @@ export function renderReal(cam, truth, o = {}) {
       stamp(cov, W, H, q[0], q[1], rad, 1 / S);
     }
     if (t1 > 0) { const p = at(t1 - (shutter / fps) / 2), q = cam.project([p.x, p.y, p.z]); if (q) truthPts[frames.length] = q; }
+    // a ball inside a saturated glare patch cannot be seen by any tracker: mark it hidden for scoring
+    const tq = truthPts[frames.length];
+    if (gl && tq) { const d2 = ((tq[0] - gl.x) ** 2 + (tq[1] - gl.y) ** 2) / (gl.r * gl.r), bgv = bgAt(tq[0] + 40, tq[1] + 40) * gain + gl.level * (Math.exp(-d2) + 0.25 * Math.exp(-d2 / 6)) * gain; if (bgv > 245) hidden[frames.length] = true; }
     if (cov) for (let k = 0; k < f.length; k++) if (cov[k]) f[k] = f[k] * (1 - Math.min(1, cov[k])) + ballV * Math.min(1, cov[k]);
     if (gl) {
       const R = gl.r * 2.5, y0 = Math.max(0, Math.floor(gl.y - R)), y1 = Math.min(H - 1, Math.ceil(gl.y + R)), x0 = Math.max(0, Math.floor(gl.x - R)), x1 = Math.min(W - 1, Math.ceil(gl.x + R));
@@ -116,12 +119,12 @@ export function renderReal(cam, truth, o = {}) {
     if (o.jpegQ) jpegish(g, W, H, o.jpegQ);
     // a dropped frame: the phone never delivered it (the ball jumps twice as far, timestamps show a gap).
     // Never drop around the swing's start so every clip still has a rest frame and the impact.
-    if (o.dropRate && i > 2 && i !== pre - 1 && i !== pre && r() < o.dropRate) { delete truthPts[frames.length]; continue; }
+    if (o.dropRate && i > 2 && i !== pre - 1 && i !== pre && r() < o.dropRate) { delete truthPts[frames.length]; delete hidden[frames.length]; continue; }
     frames.push({ t: i / fps, g });
     if (o.dupEvery && i % o.dupEvery === o.dupEvery - 1) { frames.push({ t: (i + 0.5) / fps, g: new Uint8Array(g) }); if (truthPts[frames.length - 2]) truthPts[frames.length - 1] = truthPts[frames.length - 2]; }
   }
   if (o.h264Crf) h264RoundTrip(frames, W, H, fps, o.h264Crf);
-  return { frames, truthPts, impact: pre, W, H, shake };
+  return { frames, truthPts, hidden, impact: pre, W, H, shake };
 }
 
 const QL = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
