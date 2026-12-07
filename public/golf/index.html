@@ -2,20 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1f17">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Caddie Cam — shot tracer, GPS & round tracker</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header id="top">
-  <div class="brand"><span class="logo">⛳</span> Caddie Cam</div>
-  <button id="wx" class="chip ghost" title="Conditions">— conditions</button>
+  <div class="brand"><span class="logo" aria-hidden="true">⛳</span> Caddie Cam</div>
+  <div class="row" style="gap:6px"><button id="wx" class="chip ghost" title="Conditions">— conditions</button><button id="theme" class="chip ghost" aria-label="Sunlight high-contrast theme" aria-pressed="false" title="Switch to sunlight theme"><span aria-hidden="true">☀️</span></button></div>
 </header>
 <main>
   <section id="view-play" class="view"></section>
@@ -24,12 +26,12 @@
   <section id="view-insights" class="view" hidden></section>
   <section id="view-settings" class="view" hidden></section>
 </main>
-<nav id="tabs">
-  <button data-tab="play" class="on"><i>🗺️</i>Play</button>
-  <button data-tab="track"><i>🎥</i>Track</button>
-  <button data-tab="bag"><i>🏌️</i>Bag</button>
-  <button data-tab="insights"><i>💡</i>Coach</button>
-  <button data-tab="settings"><i>⚙️</i>Setup</button>
+<nav id="tabs" aria-label="Sections">
+  <button data-tab="play" class="on" aria-current="page"><i aria-hidden="true">🗺️</i>Play</button>
+  <button data-tab="track"><i aria-hidden="true">🎥</i>Track</button>
+  <button data-tab="bag"><i aria-hidden="true">🏌️</i>Bag</button>
+  <button data-tab="insights"><i aria-hidden="true">💡</i>Coach</button>
+  <button data-tab="settings"><i aria-hidden="true">⚙️</i>Setup</button>
 </nav>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="vendor/leaflet/leaflet.js"></script>

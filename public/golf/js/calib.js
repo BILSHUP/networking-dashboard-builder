@@ -107,7 +107,7 @@ const CSV_COLS = ['date', 'course', 'hole', 'club', 'source', 'view', 'ball_spee
 const cell = (x) => {
   let s = x == null ? '' : typeof x === 'number' ? String(r3(x)) : String(x);
   if (typeof x === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep spreadsheets from running names as formulas
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  return /[\x22,\n]/.test(s) ? `"${s.replace(/\x22/g, '""')}"` : s; };
 
 /** Spreadsheet-friendly flat table of the same labelled shots. */
 export function exportCSV(state, opts = {}) {

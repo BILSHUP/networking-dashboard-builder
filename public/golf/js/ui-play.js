@@ -1,5 +1,5 @@
 // Play tab: course lobby, GPS map, shot logging, scoring.
-import { S, $, $$, esc, toast, sheet, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
+import { S, $, $$, esc, toast, sheet, pressable, on, emit, changed, live, round, curHole, holeShots, startRound, endRound, holeScore, roundTotals, curPos, setActual, addShot, deleteShot, pendingShot, clubById, activeClubs, fd, fdn, du, fside, fspeed, toU, fromU, courseApi, dist, bearing, offset, gpsOnce, refreshWeather, envFor, startGps } from './core.js';
 import { recommend } from './learn.js';
 import { SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { greenDistances } from './course.js';
@@ -25,7 +25,7 @@ function renderLobby() {
   const res = $('#results', v);
   const show = (list) => {
     res.innerHTML = list.length ? list.slice(0, 15).map((c, i) => `<div data-i="${i}"><div class="grow"><b>${esc(c.name)}</b><div class="mut small">${c.dist != null ? fd(c.dist) + ' away' : esc(c.sub || '')}</div></div><span>›</span></div>`).join('') : '<p class="mut" style="padding:8px 0">No golf courses found. Try a different search, or play without a map.</p>';
-    $$('[data-i]', res).forEach((el) => (el.onclick = () => pick(list[+el.dataset.i])));
+    $$('[data-i]', res).forEach((el) => pressable(el, () => pick(list[+el.dataset.i])));
   };
   const busy = (t) => (res.innerHTML = `<p class="mut" style="padding:8px 0">${t}</p>`);
   $('#near', v).onclick = async () => {
@@ -39,7 +39,7 @@ function renderLobby() {
   };
   $('#go', v).onclick = search; $('#q', v).onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('#nocourse', v).onclick = () => { startRound(null, null); toast('Tap the map to set the pin for each hole.'); };
-  $$('[data-r]', v).forEach((el) => (el.onclick = () => scorecard(S.rounds.find((r) => r.id === el.dataset.r))));
+  $$('[data-r]', v).forEach((el) => pressable(el, () => scorecard(S.rounds.find((r) => r.id === el.dataset.r))));
   async function pick(c) {
     busy(`Loading ${esc(c.name)}…`);
     let parsed = null;
@@ -152,7 +152,7 @@ function renderRound() {
   const v = view(), r = round();
   if (mode !== 'round:' + r.id) {
     mode = 'round:' + r.id; v.classList.add('round'); fitted = null;
-    v.innerHTML = `<div class="holebar"></div><div style="flex:1;position:relative;display:flex;min-height:0" id="mapwrap"><button class="mapbtn" id="recenter" style="top:10px" title="Fit hole">⤢</button><button class="mapbtn" id="locate" style="top:58px" title="My location">📍</button></div><div class="playpanel"></div>`;
+    v.innerHTML = `<div class="holebar"></div><div style="flex:1;position:relative;display:flex;min-height:0" id="mapwrap"><button class="mapbtn" id="recenter" style="top:10px" title="Fit hole" aria-label="Fit hole">⤢</button><button class="mapbtn" id="locate" style="top:58px" title="My location" aria-label="My location"><span aria-hidden="true">📍</span></button></div><div class="playpanel"></div>`;
     ensureMap();
     $('#mapwrap', v).prepend(mapEl);
     $('#recenter', v).onclick = () => fitHole(true);
@@ -217,13 +217,13 @@ function updatePanel() {
   }
 }
 
-const chipset = (name, items, cur, label = (x) => x) => `<div class="chips wrap" data-set="${name}">${items.map((x) => `<button class="chip ${x === cur ? 'on' : ''}" data-v="${esc(x)}">${esc(label(x))}</button>`).join('')}</div>`;
+const chipset = (name, items, cur, label = (x) => x) => `<div class="chips wrap" data-set="${name}">${items.map((x) => `<button class="chip ${x === cur ? 'on' : ''}" aria-pressed="${x === cur}" data-v="${esc(x)}">${esc(label(x))}</button>`).join('')}</div>`;
 function wireChips(el, state) {
   $$('[data-set]', el).forEach((set) => set.addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const k = set.dataset.set, v = b.dataset.v;
     state[k] = state[k] === v && set.dataset.opt != null ? null : v;
-    $$('[data-v]', set).forEach((x) => x.classList.toggle('on', x.dataset.v === state[k]));
+    $$('[data-v]', set).forEach((x) => { x.classList.toggle('on', x.dataset.v === state[k]); x.setAttribute('aria-pressed', String(x.dataset.v === state[k])); });
   }));
 }
 export { chipset, wireChips };
@@ -256,7 +256,7 @@ export function shotSheet(s) {
       <div class="metric"><b>${dOk ? fdn(s.actual.total) : '–'}</b><span>actual ${du()}</span></div>
       <div class="metric"><b>${lOk ? fside(s.actual.lateral).replace(' ' + du(), '') : '–'}</b><span>offline</span></div>
     </div>
-    ${L0 ? `<p class="mut small">Camera: ${Math.round(L0.ballSpeed / 0.44704)} mph ball speed · ${L0.vla.toFixed(1)}° launch · ${Math.abs(L0.hla).toFixed(1)}° ${L0.hla >= 0 ? 'right' : 'left'}</p>` : ''}
+    ${L0 ? `<p class="mut small">Camera: ${fspeed(L0.ballSpeed)} ball speed · ${L0.vla.toFixed(1)}° launch · ${Math.abs(L0.hla).toFixed(1)}° ${L0.hla >= 0 ? 'right' : 'left'}</p>` : ''}
     <label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, s.shape)}</label>
     <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, s.contact, (x) => CONTACT_LABEL[x] || x)}</label>
     <div class="grid2"><label class="f"><span>Actual distance (${du()})</span><input type="number" id="ad" inputmode="numeric" value="${d0}" placeholder="e.g. 150"></label>
@@ -315,7 +315,7 @@ function scoreSheet() {
       changed(); draw();
     }));
     $('#done', el).onclick = el.close;
-    $('#nexth', el).onclick = () => { r.hole = (r.hole + 1) % r.holes.length; r.manualPos = null; fitted = null; changed(); el.close(); };
+    $('#nexth', el).onclick = () => { r.hole = (r.hole + 1) % r.holes.length; r.manualPos = null; measure = null; fitted = null; changed(); el.close(); };
   };
   draw();
 }
