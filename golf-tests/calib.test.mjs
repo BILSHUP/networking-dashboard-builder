@@ -112,3 +112,35 @@ test('exported shots replay through the current tracker (score-labelled)', () =>
   assert.ok(r.refit.distPct < 0.08, 'refit error ' + r.refit.distPct);
   assert.ok(r.refit.dirMAE < 1, 'dir ' + r.refit.dirMAE);
 });
+
+test('review fixes: partial marks stay estimates, face-on does not train direction, carry prior, CSV formulas, wording', async () => {
+  const { result, strength, clubStats } = await import('../public/golf/js/learn.js');
+  const { describeCor } = await import('../public/golf/js/calib.js');
+  const s = defaults(), c = s.clubs.find((x) => x.name === '7 Iron');
+  const sh = camShot(s, c, 1); sh.actual = makeLabel({ raw: sh.raw, tapAt: () => ({ angle: 5 }) });
+  const r = result(sh);
+  assert.equal(r.known, 'camera', 'a tap alone does not confirm the distance');
+  assert.ok(Math.abs(r.total - sh.predicted.total) < 1e-9 && r.lateral > 0);
+  s.shots.push(sh);
+  assert.equal(strength(s).n, 0); assert.equal(clubStats(s, c.id).nConfirmed, 0);
+  // typed offline beats the tap
+  assert.equal(makeLabel({ total: 140, offline: -4, raw: sh.raw, tapAt: () => ({ angle: 9 }) }).lateral, -4);
+  // face-on offline marks never move the direction correction
+  const t = defaults(), c7 = t.clubs.find((x) => x.name === '7 Iron');
+  for (let i = 0; i < 8; i++) { const x = camShot(t, c7, i, { fit: { view: 'faceon' } }); x.actual = makeLabel({ total: x.raw.total, offline: 20, raw: x.raw, how: 'monitor' }); t.shots.push(x); }
+  assert.equal(corrections(t).angBias, 0);
+  // carry prior: total-only rows set the carry correction; the first carry row does not yank it back to 1
+  const u = defaults(), d = u.clubs.find((x) => x.name === '7 Iron');
+  for (let i = 0; i < 10; i++) { const x = camShot(u, d, i); x.actual = makeLabel({ total: x.raw.total * 0.8, raw: x.raw, how: 'monitor' }); u.shots.push(x); }
+  const before = corrections(u).carryRatio;
+  const y = camShot(u, d, 99); y.actual = makeLabel({ carry: y.raw.carry * 0.8, total: y.raw.total * 0.8, raw: y.raw, how: 'monitor' }); u.shots.push(y);
+  assert.ok(before < 0.9 && corrections(u).carryRatio < 0.87, `${before} -> ${corrections(u).carryRatio}`);
+  // eyeballed marks count half
+  const e = defaults(), ce = e.clubs.find((x) => x.name === '7 Iron');
+  const one = (how) => { const q = defaults(); const x = camShot(q, ce, 1); x.actual = makeLabel({ total: x.raw.total * 0.8, raw: x.raw, how }); q.shots.push(x); return corrections(q).distRatio; };
+  assert.ok(one('eye') > one('monitor'));
+  const csv = exportCSV({ ...s, clubs: s.clubs.map((x) => (x.id === c.id ? { ...x, name: '=HYPERLINK("x")' } : x)), shots: [{ ...sh, actual: makeLabel({ total: 100, raw: sh.raw }) }], rounds: [] });
+  assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`), csv);
+  assert.match(describeCor({ distRatio: 0.92, carryRatio: 1, angBias: -2 }).dist, /8% shorter/);
+  assert.equal(describeCor({ distRatio: 1, carryRatio: 1, angBias: 0.2 }).dir, 'spot on');
+});

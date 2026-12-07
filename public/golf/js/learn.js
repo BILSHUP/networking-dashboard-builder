@@ -25,7 +25,14 @@ export const CONTACTS = {
 /** Best-known result of a shot: the confirmed landing if there is one, else the camera prediction. */
 export function result(shot) {
   if (shot.actual && shot.actual.excluded && shot.source !== 'camera') return null; // "estimate is right" on a manual log adds no information
-  if (shot.actual && shot.actual.total != null) return { total: shot.actual.total, lateral: shot.actual.lateral ?? 0, known: 'actual' };
+  const a = shot.actual, cam = shot.source === 'camera' && shot.predicted;
+  if (a && a.total != null) {
+    // an in-app mark may confirm only the distance or only the direction: the rest stays an estimate
+    const dOk = a.distKnown !== false, lOk = a.dirKnown !== false;
+    if (dOk) return { total: a.total, lateral: lOk ? a.lateral ?? 0 : cam ? shot.predicted.lateral : 0, known: 'actual' };
+    if (cam) return { total: shot.predicted.total, lateral: lOk ? (a.lateral / Math.max(1, a.total)) * shot.predicted.total : shot.predicted.lateral, known: 'camera' };
+    return null;
+  }
   if (shot.source === 'camera' && shot.predicted) return { total: shot.predicted.total, lateral: shot.predicted.lateral, known: 'camera' };
   return null;
 }
@@ -49,7 +56,7 @@ export function strength(state) {
   const cache = {};
   for (const s of state.shots) {
     const c = byId[s.clubId];
-    if (!c || !s.actual || s.actual.excluded || !(s.actual.total > 3) || !full(s) || BAD_CONTACT.has(s.contact)) continue;
+    if (!c || !s.actual || s.actual.excluded || s.actual.distKnown === false || !(s.actual.total > 3) || !full(s) || BAD_CONTACT.has(s.contact)) continue;
     cache[c.id] ??= modelTotal(c, f).total;
     ratios.push(clamp(s.actual.total / cache[c.id], 0.5, 1.6));
   }
@@ -116,20 +123,24 @@ export function corrections(state, clubId) {
   if (state.settings?.useCorrections === false) return clubId ? { ...none, global: none } : none;
   const since = state.settings?.corrSince || 0;
   const rows = state.shots.filter((s) => s.source === 'camera' && s.raw && s.actual && s.actual.total > 3 && !s.actual.excluded && s.ts >= since);
-  // labels from in-app calibration can carry a distance, a direction, or both
-  const distRow = (s) => s.actual.distKnown !== false, dirRow = (s) => s.actual.dirKnown !== false;
-  const ratio = (s) => (s.actual.totalFrom === 'carry' && s.actual.carry > 0 && s.raw.carry > 0 ? s.actual.carry / s.raw.carry : s.actual.total / Math.max(1, s.raw.total));
+  // A mark can carry a distance, a direction, or both. Face-on footage cannot see left/right, so its
+  // offline numbers say nothing about the tracker's direction error. Eyeballed marks count half.
+  const distRow = (s) => s.actual.distKnown !== false, dirRow = (s) => s.actual.dirKnown !== false && s.fit?.view !== 'faceon';
+  const w = (s) => (s.actual.src === 'calib' && s.actual.how === 'eye' ? 0.5 : 1);
+  const wsum = (l) => l.reduce((t, s) => t + w(s), 0);
+  const ratio = (s) => s.actual.total / Math.max(1, s.raw.total);
+  const shrink = (vals, list, k, prior) => { const n = wsum(list); return n ? (median(vals) * n + prior * k) / (n + k) : prior; };
   const calc = (list, k, d0, c0, a0) => {
     const dl = list.filter(distRow), al = list.filter(dirRow), cl = dl.filter((s) => s.actual.carry > 0 && s.raw.carry > 0);
     const d = dl.map((s) => clamp(ratio(s), 0.6, 1.6));
     const c = cl.map((s) => clamp(s.actual.carry / s.raw.carry, 0.6, 1.6));
     const a = al.map((s) => clamp((Math.atan2(s.actual.lateral, s.actual.total) - Math.atan2(s.raw.lateral, s.raw.total)) / DEG, -25, 25));
-    const distRatio = (median(d) * d.length + d0 * k) / (d.length + k);
-    // carry follows the measured carries when there are some, else the overall distance correction
-    const carryRatio = (median(c) * c.length + (c.length ? c0 : distRatio) * k) / (c.length + k);
-    return { distRatio, carryRatio, angBias: (median(a) * a.length + a0 * k) / (a.length + k), n: list.length, nDist: d.length, nDir: a.length };
+    const distRatio = shrink(d, dl, k, d0);
+    // carry: measured carries where there are some, leaning on the overall distance correction (or c0) otherwise
+    const carryRatio = shrink(c, cl, k, c0 ?? distRatio);
+    return { distRatio, carryRatio, angBias: shrink(a, al, k, a0), n: list.length, nDist: dl.length, nDir: al.length, nCarry: cl.length };
   };
-  const g = calc(rows, 5, 1, 1, 0);
+  const g = calc(rows, 5, 1, null, 0);
   if (!clubId) return g;
   const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.carryRatio, g.angBias);
   return { ...c, global: g };

@@ -6,11 +6,11 @@ import { makeCamera, fitLaunch, focalPx, projectFlight } from './fit.js';
 import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
 import { chipset, wireChips } from './ui-play.js';
-import { predict } from './learn.js';
-import { landingFromTap, landingPixel, makeLabel, pruneThumbs, HOW, HOW_LABEL } from './calib.js';
+import { predict, corrections } from './learn.js';
+import { landingFromTap, landingPixel, makeLabel, pruneThumbs, describeCor, HOW, HOW_LABEL } from './calib.js';
 
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null, land: null, landMode: false, lab: null, prior: null };
-const freshLab = () => ({ carry: '', total: '', off: '', how: 'eye' });
+const freshLab = () => ({ carry: '', total: '', off: '', side: null, how: S.settings.lastHow || 'eye', tried: false });
 const AXIS_FOR = { slice: 14, fade: 5, straight: 0, draw: -5, hook: -14, push: 0, pull: 0 };
 const view = () => $('#view-track');
 const set = (step, msg) => { T.step = step; if (msg != null) T.msg = msg; draw(); controls(); };
@@ -165,82 +165,116 @@ function results() {
   const M = (val, label, ok) => `<div class="metric"><b>${val}</b><span>${label}${ok == null ? '' : tag(ok)}</span></div>`;
   const dir = (x, u = '°') => (Math.abs(x) < 0.05 ? '0' + u : Math.abs(x).toFixed(1) + u + (x > 0 ? ' R' : ' L'));
   const conf = f.n >= 6 && f.rms < 3 ? 'Good track' : f.n >= 3 ? 'Fair track' : 'Weak track';
-  // what the golfer sees is what gets saved: the tracker's flight, adjusted by their calibrated shots
-  const cor = pred.cor, adj = cor && !cor.off && cor.n > 0;
+  // what the golfer sees is what gets saved: the tracker's flight, adjusted by their marked shots
+  // (a club with no marks of its own still inherits the overall correction, exactly as predict() does)
+  const cor = pred.cor, gn = cor ? (cor.global ?? cor).n : 0, adj = cor && !cor.off && gn > 0;
   const out = adj ? { carry: pred.carry, total: pred.total, lateral: pred.lateral } : { carry: sim.carry, total: sim.total, lateral: sim.totalLateral };
   T.lab ||= freshLab();
-  const dtl = S.settings.view === 'dtl', lab = T.lab;
-  const inp = (id, label, val, ph) => `<label class="f"><span>${label}</span><input type="number" id="${id}" inputmode="decimal" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
+  const dtl = S.settings.view === 'dtl', lab = T.lab, showOff = !dtl || !T.land || lab.how === 'monitor';
+  const inp = (id, label, val, ph = '') => `<label class="f"><span>${label}</span><input type="number" id="${id}" inputmode="decimal" min="0" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
   el.innerHTML = `<div class="card">
     <div class="row between"><h2 style="margin:0">${esc(club.name)} · ${fd(out.total)}</h2><span class="chip ghost">${conf} · ${f.n} pts</span></div>
-    ${adj ? `<p class="mut small" style="margin:4px 0 0">Adjusted using ${cor.n} shot${cor.n === 1 ? '' : 's'} you marked — tracker alone said ${fd(sim.total)}, ${fside(sim.totalLateral)}. <a href="#" id="corwhy">Why?</a></p>` : ''}
+    ${adj ? `<div class="row" style="margin-top:6px;align-items:flex-start"><p class="mut small grow" style="margin:0">${gn < 3 ? 'Early estimate: ' : ''}adjusted from ${gn} shot${gn === 1 ? '' : 's'} you marked. Camera alone: ${fd(sim.total)}, ${fside(sim.totalLateral)}.</p><button class="chip" id="corwhy">How?</button></div>` : ''}
     <canvas class="plot" id="plot" height="150" style="margin:10px 0"></canvas>
-    <div class="grid3">
-      ${M(fd(out.carry), 'carry')}${M(fd(out.total), 'total')}${M(fside(out.lateral), 'offline')}
+    <div class="grid3">${M(fd(out.carry), 'carry')}${M(fd(out.total), 'total')}${M(fside(out.lateral), 'offline')}</div>
+    <details class="more"${T.moreOpen ? ' open' : ''}><summary>More numbers</summary><div class="grid3">
       ${M(fspeed(L.ballSpeed), 'ball speed', m.speed)}${M(L.vla.toFixed(1) + '°', 'launch angle', m.vla)}${M(dir(L.hla), 'start direction', m.hla)}
       ${M(fspeed(L.ballSpeed / smashFactor(club)), 'club speed', false)}${M(Math.round(L.spin / 10) * 10 + ' rpm', 'spin', false)}${M(dir(L.spinAxis), 'spin axis', m.axis)}
       ${M(fheight(sim.apex), 'peak height')}${M(sim.hang.toFixed(1) + ' s', 'hang time')}${M(Math.round(sim.descent) + '°', 'landing angle')}
       ${M(fside(sim.curve).replace('on line', 'none'), 'curve')}${M(fd(sim.roll), 'roll-out')}${M(smashFactor(club).toFixed(2), 'smash (typical)')}
-    </div>
+    </div></details>
     <p class="mut small" style="margin:10px 0 6px">${S.settings.view === 'faceon' ? 'Face-on view cannot see left/right — tell the app what the ball did:' : m.axis ? 'Curve was measured from the tracked flight.' : 'The ball left the frame before it curved — tell the app what it did:'}</p>
-    <label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, T.tags.shape)}</label>
-    <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, T.tags.contact, (x) => CONTACT_LABEL[x] || x)}</label>
+    <div id="tagsets"><label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, T.tags.shape)}</label>
+    <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, T.tags.contact, (x) => CONTACT_LABEL[x] || x)}</label></div>
     <div class="land" id="land">
-      <h3 style="margin-top:6px">Where did it really go? <span class="mut small" style="font-weight:400">optional</span></h3>
-      <p class="mut small">Each shot you mark teaches the tracker your real numbers and is saved as test data you can export.</p>
-      ${dtl ? `<div class="row" style="margin-bottom:8px"><button class="btn sm" id="landtap">📍 ${T.land ? 'Move the landing mark' : 'Tap where it landed'}</button>${T.land ? '<button class="btn sm" id="landclr">Clear</button>' : ''}<span class="mut small grow" id="landdir"></span></div>` : ''}
-      <div class="grid2">${inp('lc', `Carry (${du()})`, lab.carry, 'e.g. ' + fdn(out.carry))}${inp('lt', `Total (${du()})`, lab.total, 'e.g. ' + fdn(out.total))}</div>
-      ${dtl && T.land ? '' : inp('lo', `Offline (${du()}, − left / + right)`, lab.off, dtl ? 'or tap it on the video' : '0')}
+      <h3 style="margin-top:6px">Where did it really land? <span class="mut small" style="font-weight:400">optional</span></h3>
+      <p class="mut small">Tell the app the real numbers and it learns how far you really hit it.</p>
       <label class="f"><span>Numbers from</span>${chipset('how', HOW, lab.how, (x) => HOW_LABEL[x])}</label>
+      <div class="grid2">${inp('lc', `Carry (${du()})`, lab.carry, lab.how === 'monitor' ? 'from the screen' : '')}${inp('lt', `Total (${du()})`, lab.total, lab.how === 'monitor' ? 'from the screen' : '')}</div>
+      ${dtl ? `<div class="row" style="margin-bottom:4px"><button class="btn grow" id="landtap">📍 ${T.land ? 'Move the landing mark' : 'Tap where it landed on the video'}</button>${T.land ? '<button class="btn" id="landclr">Clear</button>' : ''}</div><p class="small" id="landdir" style="margin:0 0 8px"></p>` : ''}
+      ${showOff ? `<div class="f"><span class="mut" style="display:block;font-size:12.5px;margin-bottom:3px">Offline (${du()})${dtl && T.land ? ' — used instead of your tap' : ''}</span><div class="row"><input type="number" id="lo" inputmode="decimal" min="0" value="${esc(lab.off)}" placeholder="e.g. 5" style="width:7em">${chipset('side', ['L', 'R'], lab.side, (x) => (x === 'L' ? 'Left' : 'Right'))}</div></div>` : ''}
+      <p class="small" id="landerr" style="color:var(--bad);margin:0 0 8px" role="alert"></p>
     </div>
     <div class="row"><button class="btn pri grow" id="save">Save shot${round() ? ' & show on map' : ''}</button><button class="btn" id="discard">Discard</button></div></div>`;
-  wireChips(el, T.tags);
+  wireChips($('#tagsets', el), T.tags);
   wireChips($('#land', el), T.lab);
   const keepLab = () => { for (const [id, k] of [['lc', 'carry'], ['lt', 'total'], ['lo', 'off']]) { const i = $('#' + id, el); if (i) T.lab[k] = i.value; } };
   $$('#land input', el).forEach((i) => (i.oninput = () => { keepLab(); landInfo(); }));
-  $$('[data-set]', el).forEach((st) => st.dataset.set !== 'how' && st.addEventListener('click', () => setTimeout(() => { keepLab(); compute(); draw(); }, 0)));
+  $('#tagsets', el).addEventListener('click', (e) => e.target.closest('[data-v]') && setTimeout(() => { keepLab(); compute(); draw(); }, 0));
+  // picking where the numbers came from changes which fields are offered (a monitor gives an exact offline)
+  $('[data-set=how]', el).addEventListener('click', () => setTimeout(() => { keepLab(); S.settings.lastHow = T.lab.how; persist(); results(); }, 0));
+  $('[data-set=side]', el)?.addEventListener('click', () => setTimeout(landInfo, 0));
+  $('details.more', el).ontoggle = (e) => (T.moreOpen = e.target.open);
   $('#landtap', el)?.addEventListener('click', () => { keepLab(); T.landMode = true; T.landBefore = T.land; T.idxBefore = T.idx; T.idx = 0; draw(); controls(); $('#stage', view()).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   $('#landclr', el)?.addEventListener('click', () => { keepLab(); T.land = null; results(); draw(); });
-  $('#corwhy', el)?.addEventListener('click', (e) => { e.preventDefault(); corSheet(club, cor); });
+  $('#corwhy', el)?.addEventListener('click', () => corSheet(club, cor));
   plot($('#plot', el), sim);
   landInfo();
   $('#discard', el).onclick = again;
   $('#save', el).onclick = () => {
-    keepLab();
-    const label = currentLabel();
-    if (label === false) return;
+    keepLab(); T.lab.tried = true;
+    const { label, err } = readLabel(true);
+    if (err) { landInfo(); $('#landerr', el).scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     const shot = addShot({ clubId: club.id, source: 'camera', launch: T.res.L, measured: m, fit: { rms: f.rms, n: f.n, view: S.settings.view }, ...T.tags });
     shot.calib = calibRecord(!!label);
     if (label) { shot.actual = label; if (shot.start && shot.aim != null) Object.assign(shot.actual, offset(shot.start, shot.aim, label.total, label.lateral)); }
     pruneThumbs(S); changed();
-    toast(label ? 'Shot saved with its real landing — tracker updated' : 'Shot saved'); again();
+    toast(label ? savedMsg(club, label) : 'Shot saved', label ? 4200 : 2600); again();
     if (round()) emit('goto', 'play');
   };
 }
 
-// The golfer's landing info as a confirmed-landing record (null = nothing given, false = invalid input).
-function currentLabel() {
-  const n = (x) => (String(x).trim() === '' ? null : parseFloat(x));
-  const c = n(T.lab.carry), t = n(T.lab.total), o = n(T.lab.off);
-  if ([c, t, o].some((x) => x != null && !isFinite(x))) { toast('Check the landing numbers'); return false; }
-  if ((c != null && c <= 0) || (t != null && t <= 0)) { toast('Carry and total must be more than 0'); return false; }
-  if (c != null && t != null && t < c * 0.9) { toast('Total is shorter than carry — check the numbers'); return false; }
+function savedMsg(club, label) {
+  const c = corrections(S, club.id);
+  if (c.off) return 'Saved with your real numbers';
+  if (!label.distKnown) return `Saved. Direction learned — ${describeCor(c).dir}`;
+  return `Saved. Your ${club.name} ${describeCor(c).dist} (${c.nDist} marked)`;
+}
+
+/**
+ * The golfer's landing info as a confirmed-landing record.
+ * Returns { label (null = nothing given), err (blocks saving), warn (shown, does not block) }.
+ * strict = the golfer pressed Save, so also check numbers that are only wrong once typing is finished.
+ */
+function readLabel(strict = false) {
+  const n = (x) => (x == null || String(x).trim() === '' ? null : parseFloat(x));
+  const dtl = S.settings.view === 'dtl', useOff = !dtl || !T.land || T.lab.how === 'monitor';
+  const c = n(T.lab.carry), t = n(T.lab.total), o = useOff ? n(T.lab.off) : null;
+  if ([c, t, o].some((x) => x != null && !isFinite(x))) return { err: 'Check the numbers — only digits, please.' };
+  if ((c != null && c <= 0) || (t != null && t <= 0) || (o != null && o < 0)) return { err: 'Distances must be more than 0.' };
+  if (strict && c != null && t != null && t < c * 0.9) return { err: 'Total is shorter than carry — check the two numbers.' };
+  if (o != null && o > 0 && !T.lab.side) return { err: 'Say whether it finished left or right.' };
   const raw = { carry: T.res.sim.carry, total: T.res.sim.total };
-  const tapAt = T.land && T.cam && S.settings.view === 'dtl' ? (along) => landingFromTap(T.cam, T.land[0], T.land[1], along) : null;
-  return makeLabel({ carry: c == null ? null : fromU(c), total: t == null ? null : fromU(t), offline: o == null ? null : fromU(o), tapAt, raw, how: T.lab.how });
+  const tapAt = dtl && T.land && T.cam ? (along) => landingFromTap(T.cam, T.land[0], T.land[1], along) : null;
+  const off = o == null ? null : fromU(o) * (T.lab.side === 'L' ? -1 : 1);
+  const label = makeLabel({ carry: c == null ? null : fromU(c), total: t == null ? null : fromU(t), offline: off, tapAt, raw, how: T.lab.how });
+  if (tapAt && off == null && !(label && label.tapAngle != null)) return { err: 'That spot is not in front of the camera — move the mark further down the range.' };
+  let warn = null;
+  if (label?.tapAngle != null) {
+    const guess = Math.atan2(T.res.sim.totalLateral, T.res.sim.total) * 180 / Math.PI, a = label.tapAngle;
+    if (Math.abs(a) > 35) return { err: 'That mark is far off your target line — move it to where the ball came down.' };
+    if (Math.abs(a - guess) > 15 || Math.abs(a) > 25) warn = `That's a long way ${a > guess ? 'right' : 'left'} of the app's guess — move the mark if it's off.`;
+  }
+  return { label, warn };
 }
 function landInfo() {
-  const el = $('#landdir', view()); if (!el) return;
-  if (!T.land) { el.textContent = ''; return; }
-  const lab = currentLabel();
-  el.textContent = lab && lab.dirKnown ? `${fside(lab.lateral)} of your target${lab.distKnown ? '' : ' — add the distance too'}` : 'That spot is not in front of the camera — tap further down the range';
+  const v = view(), d = $('#landdir', v), e = $('#landerr', v); if (!e) return;
+  const r = readLabel(!!T.lab?.tried);
+  e.textContent = r.err && (T.lab?.tried || r.err.startsWith('That')) ? r.err : '';
+  if (!d) return;
+  if (!T.land || r.err) { d.textContent = ''; return; }
+  const lab = r.label, fromTap = lab?.tapAngle != null;
+  d.innerHTML = r.warn ? `<span style="color:var(--warn)">${esc(r.warn)}</span>`
+    : fromTap ? `📍 ${esc(fside(lab.lateral))} of your target${lab.distKnown ? '' : ' — add carry or total too'}` : '';
 }
 function corSheet(club, cor) {
-  const g = cor.global || cor, sgn = (x) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(1);
-  sheet(`<h2>Your corrections</h2>
-    <p class="mut small">You have marked where ${g.n} tracked shot${g.n === 1 ? '' : 's'} really landed${cor.n !== g.n ? ` (${cor.n} with the ${esc(club.name)})` : ''}. The app compares each with what the tracker said and nudges new estimates the same way. A few shots move it a little; it settles as you mark more.</p>
-    <div class="grid3"><div class="metric"><b>×${cor.distRatio.toFixed(2)}</b><span>distance</span></div><div class="metric"><b>×${cor.carryRatio.toFixed(2)}</b><span>carry</span></div><div class="metric"><b>${sgn(cor.angBias)}°</b><span>direction (+ right)</span></div></div>
-    <p class="mut small" style="margin-top:8px">Turn this off, reset it or export your marked shots in Setup → Calibration.</p>`);
+  const g = cor.global || cor, cd = describeCor(cor), gd = describeCor(g);
+  sheet(`<h2>How estimates are adjusted</h2>
+    <p class="mut small">You have marked where ${g.n} tracked shot${g.n === 1 ? '' : 's'} really landed. The app compares each with what the camera measured and nudges new estimates the same way. One or two shots move it only a little; it settles as you mark more. Marks from a launch monitor or rangefinder count double an eyeballed one.</p>
+    <h3>${esc(club.name)}${cor.n ? ` · ${cor.n} marked` : ' · none marked yet, so it uses your overall numbers'}</h3>
+    <p>Distance: ${cd.dist}.<br>Carry: ${cd.carry}.<br>Direction: ${cd.dir}.</p>
+    ${cor.global ? `<h3>All clubs · ${g.n} marked</h3><p class="small">Distance: ${gd.dist}. Direction: ${gd.dir}.</p>` : ''}
+    <p class="mut small" style="margin-top:8px">Turn this off or start it again in Setup → Calibration.</p>`);
 }
 
 const r1 = (x) => Math.round(x * 10) / 10, r4 = (x) => Math.round(x * 1e4) / 1e4;
@@ -311,9 +345,9 @@ function draw() {
       g.lineWidth = 2 * k;
     }
     for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
-    if (T.landMode && T.res && T.cam) { // where the tracker thinks it came down, as a hint
+    if (T.landMode && T.land && T.res && T.cam) { // after the golfer's own tap: where the app thought it came down, for comparison
       const last = T.res.sim.pts[T.res.sim.pts.length - 1], q = landingPixel(T.cam, last.x, -last.y);
-      if (q && q[0] > -50 && q[0] < T.W + 50 && q[1] > -50 && q[1] < T.H + 50) { g.strokeStyle = '#ffc24d'; g.setLineDash([3 * k, 3 * k]); g.beginPath(); g.arc(q[0], q[1], 8 * k, 0, 7); g.stroke(); g.setLineDash([]); g.fillStyle = '#ffc24d'; g.font = `${12 * k}px sans-serif`; g.fillText('tracker', q[0] + 10 * k, q[1] - 6 * k); }
+      if (q && q[0] > -50 && q[0] < T.W + 50 && q[1] > -50 && q[1] < T.H + 50) { g.globalAlpha = 0.7; g.strokeStyle = '#ffc24d'; g.setLineDash([3 * k, 3 * k]); g.beginPath(); g.arc(q[0], q[1], 6 * k, 0, 7); g.stroke(); g.setLineDash([]); g.fillStyle = '#ffc24d'; g.font = `600 ${14 * k}px sans-serif`; g.fillText("app's guess", q[0] + 9 * k, q[1] + 16 * k); g.globalAlpha = 1; }
     }
     if (T.land && (T.landMode || T.step === 'review')) { // the golfer's landing mark: a pin
       const [x, y] = T.land; g.strokeStyle = '#fff'; g.fillStyle = '#ff5a4d'; g.lineWidth = 2 * k;
@@ -338,7 +372,7 @@ function controls() {
       <label class="f"><span>Slow-motion</span><select id="fslow">${[[1, 'Normal speed'], [2, '2× slow'], [4, '4× slow'], [8, '8× slow']].map(([x, n]) => `<option value="${x}" ${x === s.slowmo ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
       <div class="row">${B('use', 'Impact is about here →', 'pri grow')}${B('cam', 'Live camera')}</div>`;
   else if (T.step === 'review') h = `<div class="row"><input type="range" id="fr" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="width:64px;text-align:right"></span></div>
-      ${T.landMode ? `<div class="row" style="margin-top:6px"><span class="mut small grow">Tap the spot where the ball came down — the far end of the target line is fine if it landed out of sight. Use the slider to follow the flight.</span>${B('landok', 'Done', 'pri sm', !T.land)}${B('landno', 'Cancel', 'sm')}</div>`
+      ${T.landMode ? `<p class="small" style="margin:8px 0">Tap where it landed. Out of sight? Tap far down your target line. <span class="mut">(Showing the first frame so you can see the range; slide to follow the flight.)</span></p><div class="row">${B('landok', 'Done', 'pri grow', !T.land)}${B('landno', 'Cancel')}</div>`
       : `<div class="row" style="margin-top:6px"><span class="mut small grow">Wrong track? Tap the ball in a frame to correct it.</span>${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${B('clr', 'Clear points', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`}`;
   el.innerHTML = h;
   const on1 = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };

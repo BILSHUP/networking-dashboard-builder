@@ -8,7 +8,7 @@ export const LABEL_FORMAT = 'caddie-cam-labelled';
 export const LABEL_VERSION = 1;
 export const HOW = ['eye', 'rangefinder', 'monitor'];
 export const HOW_LABEL = { eye: 'My eyes', rangefinder: 'Rangefinder / GPS', monitor: 'Launch monitor / Toptracer' };
-const THUMB_KEEP = 120;
+const THUMB_KEEP = 40;
 
 /**
  * Where a tapped pixel lands on the ground, given how far down the target line the ball came down.
@@ -35,7 +35,7 @@ const num = (x) => (typeof x === 'number' && isFinite(x) && x > 0 ? x : null);
 
 /**
  * Build the confirmed-landing record for a camera shot.
- * o = { carry, total, offline (metres, NaN / null when not given), tapAt(along) -> {angle} | null,
+ * o = { carry, total, offline (metres, + right; null when not given — wins over the tap), tapAt(along) -> {angle} | null,
  *       raw: { carry, total } uncorrected camera estimate, how: 'eye'|'rangefinder'|'monitor' }
  * Returns null when the golfer gave nothing.
  */
@@ -46,7 +46,8 @@ export function makeLabel(o) {
   const rawCarry = Math.max(1, raw.carry || raw.total || 1), rawTotal = Math.max(1, raw.total || rawCarry);
   const T = total ?? (carry != null ? carry * (rawTotal / rawCarry) : rawTotal);
   // the tap marks where the ball came down, so measure its direction at the carry distance
-  const tap = o.tapAt ? o.tapAt(carry ?? (total != null ? total * (rawCarry / rawTotal) : rawCarry)) : null;
+  // a typed offline (e.g. read off a Toptracer screen) beats a tap on a far-away spot
+  const tap = off == null && o.tapAt ? o.tapAt(carry ?? (total != null ? total * (rawCarry / rawTotal) : rawCarry)) : null;
   const dirKnown = !!tap || off != null;
   if (!distKnown && !dirKnown) return null;
   const lateral = tap ? T * Math.tan(tap.angle * DEG) : off ?? 0;
@@ -98,7 +99,10 @@ export function exportJSON(state, { roundId = null, thumbs = true } = {}) {
 const CSV_COLS = ['date', 'course', 'hole', 'club', 'source', 'view', 'ball_speed_ms', 'launch_deg', 'start_dir_deg', 'spin_rpm', 'spin_axis_deg',
   'fit_points', 'fit_rms_px', 'raw_carry_m', 'raw_total_m', 'raw_lateral_m', 'pred_carry_m', 'pred_total_m', 'pred_lateral_m',
   'actual_carry_m', 'actual_total_m', 'actual_lateral_m', 'label_from', 'distance_known', 'direction_known'];
-const cell = (x) => { const s = x == null ? '' : typeof x === 'number' ? String(r3(x)) : String(x); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const cell = (x) => {
+  let s = x == null ? '' : typeof x === 'number' ? String(r3(x)) : String(x);
+  if (typeof x === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep spreadsheets from running names as formulas
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 /** Spreadsheet-friendly flat table of the same labelled shots. */
 export function exportCSV(state, opts = {}) {
@@ -130,4 +134,15 @@ export function downloadLabelled(state, { roundId = null, format = 'json' } = {}
   if (format === 'csv') download(`caddie-cam-labelled-${tag}-${day}.csv`, exportCSV(state, { roundId }), 'text/csv');
   else download(`caddie-cam-labelled-${tag}-${day}.json`, JSON.stringify(exportJSON(state, { roundId }), null, 1), 'application/json');
   return n;
+}
+
+/** Plain-language summary of a correction from corrections(): { dist, carry, dir }. */
+export function describeCor(cor) {
+  const pct = (r, verb) => { const p = Math.round((r - 1) * 100); return Math.abs(p) < 1 ? 'matches what the camera reads' : `${verb} about ${Math.abs(p)}% ${p < 0 ? 'shorter' : 'further'} than the camera reads`; };
+  const a = cor.angBias;
+  return {
+    dist: Math.abs(cor.distRatio - 1) < 0.005 ? 'matches what the camera reads' : pct(cor.distRatio, 'lands'),
+    carry: Math.abs(cor.carryRatio - 1) < 0.005 ? 'matches what the camera reads' : pct(cor.carryRatio, 'carries'),
+    dir: Math.abs(a) < 0.5 ? 'spot on' : `about ${Math.abs(a).toFixed(1)}° further ${a > 0 ? 'right' : 'left'} than the camera's line`,
+  };
 }
