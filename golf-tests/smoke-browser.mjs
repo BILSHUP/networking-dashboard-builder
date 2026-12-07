@@ -39,7 +39,9 @@ function serve() {
     let body;
     try {
       if (path === '/__synth.mjs') { // the test clip renderer, pointed at the served physics module
-        body = (await readFile(join(HERE, 'synth.mjs'), 'utf8')).replace("'../public/golf/js/physics.js'", "'/golf/js/physics.js'");
+        body = (await readFile(join(HERE, 'synth.mjs'), 'utf8')).replace("'../public/golf/js/physics.js'", "'/golf/js/physics.js'")
+          // the H.264 round trip shells out to ffmpeg: not in a browser (the smoke clip does not use it)
+          .replace("import { spawnSync } from 'node:child_process';", "const spawnSync = () => ({ error: new Error('no ffmpeg in the browser') });");
         path = 'synth.mjs';
       } else {
         if (path.endsWith('/')) path += 'index.html';
@@ -97,6 +99,23 @@ try {
   check(/carry/.test(res.head), `result headline shows carry ("${res.head.trim()}")`);
   check(await page.isVisible('#tx #rplay'), 'replay button is shown');
   check(await page.isVisible('#save'), 'save button is visible');
+  // the tracer: auto replay after analysis, Stop, colour pick, share image, landing mark
+  check(await page.evaluate(() => !!window.__caddie.T.path && !!window.__caddie.T.play), 'tracer replay starts after analysis');
+  await page.click('#tx #rplay');
+  check(await page.evaluate(() => !window.__caddie.T.play), 'Stop ends the replay');
+  await page.click('[data-col="#1ea7ff"]');
+  check(await page.evaluate(async () => (await import('/golf/js/core.js')).S.settings.tracer === '#1ea7ff'), 'tracer colour can be changed');
+  await page.click('#tx #rshare');
+  await page.waitForSelector('.sheet img.sharepv', { timeout: 5000 }).then(() => check(true, 'Share image prepares the picture first'), () => check(false, 'Share image prepares the picture first'));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.click('#landtap');
+  await page.waitForTimeout(900); // the stage scrolls into view
+  const box = await page.locator('#ov').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.52, box.y + box.height * 0.5);
+  check(await page.evaluate(() => window.__caddie.T.landMode && !!window.__caddie.T.land), 'landing mark can be placed on the video');
+  await page.click('#landok');
+  check(await page.evaluate(() => !window.__caddie.T.landMode), 'landing mark confirmed');
   const before = await page.evaluate(async () => (await import('/golf/js/core.js')).S.shots.length);
   await page.click('#save');
   await page.waitForTimeout(400);

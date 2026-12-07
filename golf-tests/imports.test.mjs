@@ -142,5 +142,7 @@ test('entry point: index.html boots js/app.js, and every module is reachable fro
     const f = stack.pop(); if (seen.has(f)) continue; seen.add(f);
     for (const imp of importsOf(readFileSync(join(JS, f), 'utf8'))) if (imp.spec.startsWith('./')) stack.push(imp.spec.slice(2));
   }
-  assert.deepEqual(modules.filter((f) => !seen.has(f)), [], 'no orphaned module');
+  // modules the app does not load yet, used by the node tools only
+  const TOOL_ONLY = ['landing.js']; // landing extrapolation, scored by golf-tests/landing-score.mjs on radar shots
+  assert.deepEqual(modules.filter((f) => !seen.has(f) && !TOOL_ONLY.includes(f)), [], 'no orphaned module');
 });

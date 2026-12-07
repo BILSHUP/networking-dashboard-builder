@@ -5,7 +5,7 @@
 // after a cached copy was served, open pages get a 'caddie-update' message and offer a reload. Icons and
 // vendored Leaflet are cache-first. Map tiles, course and weather APIs are cross-origin and pass straight through.
 // Bump VERSION when the file list changes. golf-tests/ui.test.mjs checks every js/*.js is listed here.
-const VERSION = 'caddie-v2';
+const VERSION = 'caddie-v3';
 const NET_TIMEOUT_MS = 2500;
 const SLOW_MEMORY_MS = 30000; // after a timeout, serve cached code at once for this long (one wait, not one per import level)
 let slowUntil = 0;
@@ -19,6 +19,7 @@ const PRECACHE = [
   'icon-512.png',
   'apple-touch-icon.png',
   'js/app.js',
+  'js/calib.js',
   'js/capture.js',
   'js/core.js',
   'js/course.js',
@@ -27,6 +28,7 @@ const PRECACHE = [
   'js/detect-worker.js',
   'js/fit.js',
   'js/geo.js',
+  'js/landing.js',
   'js/learn.js',
   'js/physics.js',
   'js/replay.js',

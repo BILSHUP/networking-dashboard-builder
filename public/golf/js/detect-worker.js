@@ -10,7 +10,7 @@
 // own dedupe would drop them (the detector reads every pixel of every kept frame -- whole-frame shake
 // alignment, brightness means -- so cropping to a region would change its results). The worker sends the
 // buffer back with the answer so its copy is released at once instead of whenever its GC runs.
-import { detectShot, dedupe } from './detect.js';
+import { detectShot, dedupe, camMapping } from './detect.js';
 
 const IN_WORKER = typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope;
 
@@ -18,7 +18,7 @@ const IN_WORKER = typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'u
 export function runJob({ id, buf, ts, W, H, ball, opts }) {
   try {
     const n = W * H, frames = ts.map((t, i) => ({ t, g: new Uint8Array(buf, i * n, n) }));
-    return { id, res: detectShot(frames, W, H, ball, opts) };
+    return { id, res: postable(detectShot(frames, W, H, ball, opts)) };
   } catch (err) {
     return { id, error: String(err?.message || err) };
   }
@@ -31,6 +31,18 @@ if (IN_WORKER) {
   };
   self.onmessageerror = () => self.postMessage({ id: null, messageerror: true });
   self.postMessage({ ready: true });
+}
+
+/** A detectShot result without its functions (they cannot be posted): the camera motion goes as plain data (cam). */
+export function postable(res) {
+  if (!res || typeof res.camData !== 'function') return res;
+  const { toRef, fromRef, camData, ...rest } = res;
+  return { ...rest, cam: camData() };
+}
+/** The reverse of postable(): toRef/fromRef rebuilt from the posted camera data. */
+export function withCam(res) {
+  if (!res || res.error || !('cam' in res) || res.toRef) return res;
+  return { ...res, ...camMapping(res.cam) };
 }
 
 /** True when every frame holds a full W*H picture (not a detached / emptied buffer). */
@@ -61,7 +73,8 @@ export function slimJob(frames, W, H, opts = {}) {
       if (!res || res.error) return res;
       const k = (i) => keep[i] ?? i;
       return { ...res, impact: k(res.impact), obs: res.obs.map((o) => ({ ...o, frame: k(o.frame) })), candFrames: res.candFrames?.map(k),
-        quality: res.quality && { ...res.quality, dropped: frames.length - keep.length + res.quality.dropped } };
+        quality: res.quality && { ...res.quality, dropped: frames.length - keep.length + res.quality.dropped },
+        ...(res.cam ? { cam: { ...res.cam, keep: res.cam.keep.map(k) } } : {}) };
     },
   };
 }
@@ -124,7 +137,7 @@ export function makeDetectClient({ spawn, fallback = detectShot, timeoutFor = jo
     if (out.retry) return local(frames, W, H, ball, opts); // the originals are intact: run it here
     failures = 0; stats.worker++;
     if (out.error) throw new Error(out.error);
-    return slim ? slim.unmap(out.res) : out.res;
+    return withCam(slim ? slim.unmap(out.res) : out.res);
   };
   return {
     stats,

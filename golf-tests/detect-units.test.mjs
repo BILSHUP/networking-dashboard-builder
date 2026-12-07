@@ -384,7 +384,10 @@ test('worker client: repeated frames are not copied, and the answer is identical
   const c = makeDetectClient({ spawn, fallback: () => assert.fail('no fallback expected') });
   const viaWorker = await c.run(clip.frames, W, H, ball, opts);
   assert.ok(direct.obs.length >= 10, 'the clip is tracked');
-  assert.deepEqual(viaWorker, direct, 'same impact, points, frame indices, candidates and quality');
+  // functions (toRef/fromRef/camData) cannot cross to a worker: the camera motion comes back as data (cam)
+  const data = (r) => { const { toRef, fromRef, camData, cam, ...rest } = r; return rest; };
+  assert.deepEqual(data(viaWorker), data(direct), 'same impact, points, frame indices, candidates and quality');
+  assert.deepEqual(viaWorker.toRef(20, 100, 50), direct.toRef(20, 100, 50), 'camera mapping rebuilt from the posted data');
   const job = made[0].jobs[0];
   assert.ok(job.frames < clip.frames.length, `sent ${job.frames} of ${clip.frames.length} frames`);
   assert.equal(job.bytes, job.frames * W * H);
@@ -392,8 +395,23 @@ test('worker client: repeated frames are not copied, and the answer is identical
   // a clip with no repeats goes unchanged
   const plain = benchClip();
   assert.equal(slimJob(plain.clip.frames, W, H, opts), null);
-  assert.deepEqual(await c.run(plain.clip.frames, W, H, ball, opts), detectShot(plain.clip.frames, W, H, ball, opts));
+  assert.deepEqual(data(await c.run(plain.clip.frames, W, H, ball, opts)), data(detectShot(plain.clip.frames, W, H, ball, opts)));
   assert.equal(made[0].jobs[1].frames, plain.clip.frames.length);
+});
+
+test('worker client: the camera mapping of a moving camera survives the trip to the worker (functions cannot be posted)', async () => {
+  const { W, H, ball, clip } = benchClip({ pan: [2.5, -0.4], shake: 0.5, dupEvery: 4 });
+  const opts = { view: 'dtl', hand: 'R', ballR: 3 };
+  const direct = detectShot(clip.frames, W, H, ball, opts);
+  assert.ok(direct.quality.shaky, 'the camera is seen to move');
+  const { spawn } = realishWorkerFactory();
+  const c = makeDetectClient({ spawn, fallback: () => assert.fail('no fallback expected') });
+  const viaWorker = await c.run(clip.frames, W, H, ball, opts);
+  assert.equal(viaWorker.obs.length, direct.obs.length);
+  for (const f of [0, 7, 15, 22, clip.frames.length - 1]) {
+    const a = direct.toRef(f, 300, 200), b = viaWorker.toRef(f, 300, 200), p = direct.fromRef(f, 300, 200), q = viaWorker.fromRef(f, 300, 200);
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6 && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6, `frame ${f}: ${a} vs ${b}, ${p} vs ${q}`);
+  }
 });
 
 test('worker client: cancel terminates the busy worker, the job resolves as cancelled, the next job starts at once', async () => {
