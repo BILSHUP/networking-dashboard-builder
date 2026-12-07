@@ -2,6 +2,7 @@
 import { S, $, $$, esc, toast, sheet, on, emit, changed, persist, round, curHole, curPos, addShot, setActualManual, clubById, activeClubs, priorFor, envFor, fd, fdn, fspeed, fheight, fside, du, fromU, bearing } from './core.js';
 import { LiveCapture, framesFromVideo } from './capture.js';
 import { detectShot, ballPatchScore } from './detect.js';
+import { detectShotAsync } from './detect-worker.js';
 import { makeCamera, fitLaunch, focalPx, projectFlight } from './fit.js';
 import { simulate, smashFactor, MPH } from './physics.js';
 import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LABEL } from './tips.js';
@@ -115,9 +116,15 @@ function tap(e) {
 const focal = () => focalPx(S.settings.eqFocal, Math.max(T.W, T.H));
 const ballR = () => Math.max(2, (focal() * 0.0213) / Math.hypot(S.settings.camDist, S.settings.camHeight));
 
-function analyze() {
-  const s = S.settings;
-  const det = detectShot(T.frames, T.W, T.H, T.ball, { view: s.view, hand: s.hand, ballR: ballR() });
+async function analyze() {
+  const s = S.settings, frames = T.frames, opts = { view: s.view, hand: s.hand, ballR: ballR() };
+  let det;
+  try { det = await detectShotAsync(frames, T.W, T.H, T.ball, opts); } catch (err) {
+    // the worker died mid-job; if the pixels are still here, run the detector on this thread instead
+    if (frames.every((f) => f.g.length)) det = detectShot(frames, T.W, T.H, T.ball, opts);
+    else { toast('Analysis failed — please load the clip again.'); return set('idle', ''); }
+  }
+  if (T.frames !== frames) return; // a new clip arrived while this one was being analysed
   if (det.error || !det.obs.length) {
     // live false trigger (waggle, someone walking past): if the ball is still sitting there, quietly re-arm
     if (T.src === 'live' && T.cap && ballPatchScore(T.frames[T.frames.length - 1].g, T.frames[0].g, T.W, T.H, Math.round(T.ball[0]), Math.round(T.ball[1]), 4) < 10) { toast('Movement near the ball ignored — still armed'); return arm(); }
@@ -261,4 +268,4 @@ function controls() {
 export function renderTrack() { build(); header(); draw(); controls(); }
 on('change', () => { if (T.built && !view().hidden) header(); });
 // test hook: lets automated tests push synthetic frames through the real UI pipeline
-window.__caddie = { T, inject(frames, W, H, ball, target) { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; analyze(); } };
+window.__caddie = { T, inject(frames, W, H, ball, target) { build(); T.src = 'test'; T.frames = frames; stageSize(W, H); T.ball = ball; T.target = target; return analyze(); } };

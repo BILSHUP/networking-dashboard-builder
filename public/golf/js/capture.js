@@ -83,25 +83,68 @@ export class LiveCapture {
  * Pull frames out of a recorded clip by seeking, so no frames are dropped regardless of playback speed.
  * fps    = frames per second stored in the file
  * slowmo = how much slower than real life the file plays (8 for a 240 fps clip saved as 30 fps slow-mo)
+ *
+ * Where the browser has requestVideoFrameCallback, each frame's time is the presentation time of the frame
+ * actually shown (meta.mediaTime) rather than the time that was asked for, so variable-frame-rate clips
+ * get their real timing. A seek that times out, or that never presents a new frame, would leave the
+ * previous picture on the canvas: such frames are dropped (and counted) instead of being reused.
  */
 export async function framesFromVideo(video, { tStart, tEnd, fps = 60, slowmo = 1, procLong = 960, onProgress, maxFrames = 420 }) {
   const { W, H } = procSize(video.videoWidth, video.videoHeight, procLong);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  const seek = (t) => new Promise((res, rej) => {
-    const ok = () => { video.removeEventListener('seeked', ok); res(); };
-    video.addEventListener('seeked', ok);
-    video.currentTime = t; setTimeout(() => { video.removeEventListener('seeked', ok); res(); }, 1500);
-  });
+  const st = { rvfc: typeof video.requestVideoFrameCallback === 'function', hits: 0, tries: 0 };
   video.pause();
   const frames = [], step = 1 / fps;
   const n = Math.min(maxFrames, Math.floor((tEnd - tStart) / step));
+  let dropped = 0, lastMedia = null;
   for (let i = 0; i < n; i++) {
     const t = tStart + i * step + step * 0.5;
-    await seek(t);
-    ctx.drawImage(video, 0, 0, W, H);
-    frames.push({ t: (t - tStart) / slowmo, g: toGray(ctx.getImageData(0, 0, W, H).data, new Uint8Array(W * H)) });
+    const r = await seekFrame(video, t, st);
+    if (r.ok) {
+      const tm = r.mediaTime ?? t;
+      if (r.mediaTime != null && lastMedia != null && Math.abs(r.mediaTime - lastMedia) < 1e-6) dropped++; // same frame again
+      else {
+        ctx.drawImage(video, 0, 0, W, H);
+        frames.push({ t: (tm - tStart) / slowmo, g: toGray(ctx.getImageData(0, 0, W, H).data, new Uint8Array(W * H)) });
+        if (r.mediaTime != null) lastMedia = r.mediaTime;
+      }
+    } else dropped++;
     onProgress?.((i + 1) / n);
   }
-  return { frames, W, H };
+  return { frames, W, H, dropped };
+}
+
+/**
+ * Seek and wait for the new frame. Resolves { ok, mediaTime }: ok=false when the seek timed out or (with
+ * requestVideoFrameCallback working) no new frame was presented, mediaTime = presentation time of the
+ * frame on screen when known. st = { rvfc, hits, tries } is shared across calls: if the callback never
+ * fires on the first few seeks (some browsers skip it for a paused video), it is not waited for again.
+ */
+export function seekFrame(video, t, st = { rvfc: false, hits: 0, tries: 0 }, { timeout = 1500, grace = 250 } = {}) {
+  return new Promise((res) => {
+    let done = false, seeked = false, meta = null, cb = null, tm1 = null, tm2 = null;
+    const useCb = st.rvfc;
+    const finish = (r) => {
+      if (done) return; done = true;
+      clearTimeout(tm1); clearTimeout(tm2); video.removeEventListener('seeked', onSeeked);
+      if (cb != null && !meta) try { video.cancelVideoFrameCallback?.(cb); } catch { /* ignore */ }
+      res(r);
+    };
+    const onSeeked = () => {
+      seeked = true;
+      if (!useCb) return finish({ ok: true, mediaTime: null });
+      if (meta) return finish({ ok: true, mediaTime: meta.mediaTime });
+      tm2 = setTimeout(() => {
+        st.tries++;
+        if (!st.hits && st.tries >= 3) st.rvfc = false; // this browser does not call back on paused seeks
+        // until the callback is known to work, keep the frame (seeked fired, the picture is the new one)
+        finish(st.hits ? { ok: false, stale: true } : { ok: true, mediaTime: null });
+      }, grace);
+    };
+    if (useCb) cb = video.requestVideoFrameCallback((now, m) => { meta = m; st.hits++; if (seeked) finish({ ok: true, mediaTime: m.mediaTime }); });
+    video.addEventListener('seeked', onSeeked);
+    video.currentTime = t;
+    tm1 = setTimeout(() => finish({ ok: false, timeout: true }), timeout);
+  });
 }
