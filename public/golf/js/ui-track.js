@@ -8,7 +8,9 @@ import { classifyShape, classifyContact, SHAPE_NAMES, CONTACT_NAMES, CONTACT_LAB
 import { chipset, wireChips } from './ui-play.js';
 
 const T = { step: 'idle', cap: null, src: null, W: 16, H: 9, ball: null, target: null, frames: null, det: null, obs: [], fit: null, cam: null, idx: 0, res: null, tags: {}, msg: '', built: false, lock: null };
-const AXIS_FOR = { slice: 14, fade: 5, straight: 0, draw: -5, hook: -14, push: 0, pull: 0 };
+// Spin-axis tilt behind each shape tag. Scaled by 0.8 when AERO was recalibrated on radar shots (the new lift curves
+// the ball ~1.2x more per degree of tilt on average), so a "fade" or "slice" tag still curves about as much as before.
+const AXIS_FOR = { slice: 11, fade: 4, straight: 0, draw: -4, hook: -11, push: 0, pull: 0 };
 const view = () => $('#view-track');
 const set = (step, msg) => { T.step = step; if (msg != null) T.msg = msg; draw(); controls(); };
 
@@ -132,9 +134,10 @@ function analyze() {
 
 function refit() {
   const s = S.settings, club = clubById(S.lastClubId);
-  T.cam = makeCamera({ view: s.view, hand: s.hand, f: focal(), W: T.W, H: T.H, dist: s.camDist, height: s.camHeight, ball: T.ball, target: T.target });
+  const setup = { view: s.view, hand: s.hand, f: focal(), W: T.W, H: T.H, dist: s.camDist, height: s.camHeight, ball: T.ball, target: T.target };
   T.z0 = club.type === 'driver' ? 0.04 : 0;
-  T.fit = fitLaunch(T.obs, T.cam, priorFor(club), { view: s.view, frameGap: T.det.frameGap, z0: T.z0 });
+  T.fit = fitLaunch(T.obs, makeCamera(setup), priorFor(club), { view: s.view, frameGap: T.det.frameGap, z0: T.z0, camSetup: setup });
+  T.cam = T.fit.cam || makeCamera(setup); // distance/height refined by the fit, so the tracer sits on the tracked ball
   const L = T.fit.launch, m = T.fit.measured;
   T.tags = { contact: classifyContact(L, club, S, m), shape: m.hla ? classifyShape(L.hla, 0, 100, s.hand) : 'straight', swing: 'full' };
   compute(); set('review', '');

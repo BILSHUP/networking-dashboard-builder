@@ -30,17 +30,21 @@ function landing(pts, zLand) {
 }
 const at = (pts, t) => { const fi = Math.min(pts.length - 1.001, t / DT), i = Math.floor(fi), f = fi - i, a = pts[i], b = pts[i + 1]; return [a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f]; };
 
-/** Fit [speed/10, vla, hla, spinAxis] to the radar's early track (positions only). warm = previous solution. */
+/**
+ * Fit [speed/10, vla, hla, spinAxis, time shift] to the radar's early track (positions only). The radar's time zero
+ * runs ~18 ms early (see radar.mjs), so a per-shot shift is fitted rather than baked into the drag constants; the
+ * app's fitter has its own free impact time. warm = previous solution.
+ */
 function fitTrack(s, aero, warm) {
   const tmax = s.cps[3].t + 0.02;
   const cost = (x) => {
     const pts = flight({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spin: s.spin, spinAxis: x[3] }, aero, tmax);
     let e = 0;
-    for (const c of s.cps) { const p = at(pts, c.t); e += ((p[0] - c.x) ** 2 + (p[1] - c.y) ** 2 + (p[2] - c.z) ** 2) / 0.09; }
-    return e + (x[3] / 30) ** 2;
+    for (const c of s.cps) { const p = at(pts, Math.max(0, c.t - x[4])); e += ((p[0] - c.x) ** 2 + (p[1] - c.y) ** 2 + (p[2] - c.z) ** 2) / 0.09; }
+    return e + (x[3] / 30) ** 2 + ((x[4] - 0.018) / 0.02) ** 2;
   };
-  const x0 = warm || [s.v0 / 10, s.vla, 0, 0];
-  return nelderMead(cost, x0, warm ? [0.05, 0.2, 0.2, 1] : [0.3, 1, 1, 4], { maxIter: warm ? 120 : 300 }).x;
+  const x0 = warm || [s.v0 / 10, s.vla, 0, 0, 0.018];
+  return nelderMead(cost, x0, warm ? [0.05, 0.2, 0.2, 1, 0.003] : [0.3, 1, 1, 4, 0.01], { maxIter: warm ? 150 : 400 }).x;
 }
 
 const cache = new Map();
@@ -55,7 +59,7 @@ function score(set, aero, { warm = false } = {}) {
     if (warm) cache.set(s.id, x);
     const r = landing(flight({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spin: s.spin, spinAxis: x[3] }, aero), s.land.z);
     const e = Math.hypot(r.x, r.y) - tc; c += e * e; abs.push(Math.abs(e));
-    a += (r.apex - s.apex.z) ** 2; t += (r.t - s.land.t) ** 2;
+    a += (r.apex - s.apex.z) ** 2; t += (r.t - (s.land.t - x[4])) ** 2;
   }
   const n = set.length, mean = (v) => +(v.reduce((q, w) => q + w, 0) / v.length).toFixed(2);
   return { obj: c / n / 25 + a / n / 9 + t / n / 0.09 + 0.5 * cf / n / 25, fromTrackCarryMean: mean(abs), forwardCarryMean: mean(absFwd), apexRMS: +Math.sqrt(a / n).toFixed(2), hangRMS: +Math.sqrt(t / n).toFixed(2) };

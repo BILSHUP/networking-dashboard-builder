@@ -139,3 +139,19 @@ test('detector + fit, face-on at 120 fps', () => {
   assert.ok(Math.abs(r.launch.vla - truth.vla) < 2, 'vla ' + r.launch.vla);
   assert.ok(Math.abs(r.launch.ballSpeed - truth.ballSpeed) / truth.ballSpeed < 0.1, 'speed ' + r.launch.ballSpeed);
 });
+
+test('a camera set up 12 % further away than typed in: fitting distance/height leans on the club prior', () => {
+  const setup = { view: 'faceon', hand: 'R', f, W, H, dist: 5, height: 0.9, ball: [200, 470] };
+  const truth = { ballSpeed: 44, vla: 22, hla: 0, spin: 6000, spinAxis: 0 };
+  const real = makeCamera({ ...setup, dist: 5.6 });
+  const obs = synthObs(real, truth, 120, 0.3, 12);
+  const prior = { ...typicalLaunch(club7, 0.74), ballSpeed: 44 * 1.03 };
+  const plain = fitLaunch(obs, makeCamera(setup), prior, { view: 'faceon', frameGap: 1 / 120 });
+  const refined = fitLaunch(obs, makeCamera(setup), prior, { view: 'faceon', frameGap: 1 / 120, camSetup: setup });
+  const err = (r) => Math.abs(r.launch.ballSpeed - truth.ballSpeed);
+  assert.ok(err(plain) > 3, 'plain fit inherits the scale error: ' + plain.launch.ballSpeed);
+  // a 12 % setup error is 2 sigma for the camera prior and the speed prior is 10 %: the fit should move about a
+  // quarter of the way back (Bayes), not all the way
+  assert.ok(err(refined) < err(plain) - 1, `refined ${refined.launch.ballSpeed} vs plain ${plain.launch.ballSpeed}`);
+  assert.ok(refined.cam && refined.rms < 6, 'refined camera still reprojects the track: ' + refined.rms);
+});

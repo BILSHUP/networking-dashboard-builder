@@ -1,19 +1,23 @@
 // Flight-model and flight-fitter benchmark on real radar-tracked shots (see radar.mjs for the data).
-//   node golf-tests/bench-flight.mjs [--split test|train|all] [--only physics|camera] [--limit N] [--json out.json]
+//   node golf-tests/bench-flight.mjs [--split test|train|all] [--only physics|camera] [--truth frozen|model|cubic]
+//     [--limit N] [--json out.json] [--fit '<json fitLaunch options>'] [--cam-err 0.06] [--outliers 0.05] [--px-noise 1.5]
+//     [--club-spread 0.08] [--scenarios 0,1,..]
 // physics: launch speed/angle/spin straight from the radar -> simulated carry, apex, hang time vs the radar.
 // camera:  the real radar flight is filmed by a simulated phone (pixel noise, a few detector outliers, a camera
 //          set up slightly differently from what the golfer typed in) and the ball is lost after a while; the
 //          app's fitter then predicts the landing from those early points. Compared with "prior only" (what the
 //          app shows with no track) and "oracle" (simulating the true radar launch: the model's floor).
 import fs from 'node:fs';
-import { simulate } from '../public/golf/js/physics.js';
+import { simulate, typicalLaunch } from '../public/golf/js/physics.js';
 import { makeCamera, fitLaunch, focalPx } from '../public/golf/js/fit.js';
-import { loadRadar, radarPath, radarAvailable, RADAR_CSV } from './radar.mjs';
+import { loadRadar, radarPath, radarAvailable, RADAR_CSV, TRUTH } from './radar.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 if (!radarAvailable()) { console.error(`Radar data missing: ${RADAR_CSV}\nSee golf-tests/radar.mjs for the one-line download.`); process.exit(2); }
 const split = arg('split', 'test'), only = arg('only', ''), limit = +arg('limit', 0);
 const FIT_OPT = JSON.parse(arg('fit', '{}')); // extra fitLaunch options, e.g. --fit '{"huber":3}'
+const SPREAD = +arg('club-spread', 0.08); // golfer's shot-to-shot carry spread with one club
+TRUTH.mode = arg('truth', 'frozen'); // how the unseen first 0.35 s is filled in, see radar.mjs
 const CAM_ERR = +arg('cam-err', 0.06), OUTLIERS = +arg('outliers', 0.05), PX = +arg('px-noise', 1.5), SCN = arg('scenarios', '');
 let shots = loadRadar(split);
 if (limit) shots = shots.slice(0, limit);
@@ -60,7 +64,7 @@ const gauss = (r) => { let u = 0; for (let i = 0; i < 6; i++) u += r(); return (
 export const SCENARIOS = [
   { name: 'dtl 60fps, lost after 0.25 s', view: 'dtl', fps: 60, lost: 0.25 },
   { name: 'dtl 60fps, lost after 0.5 s', view: 'dtl', fps: 60, lost: 0.5 },
-  { name: 'dtl 60fps, lost after 1.0 s', view: 'dtl', fps: 60, lost: 1.0 },
+  { name: 'dtl 60fps, until it leaves frame', view: 'dtl', fps: 60, lost: 1.5 },
   { name: 'dtl 30fps, lost after 0.5 s', view: 'dtl', fps: 30, lost: 0.5 },
   { name: 'face-on 240fps (leaves frame)', view: 'faceon', fps: 240, lost: 0.5 },
 ];
@@ -76,7 +80,8 @@ export function film(s, sc, seed) {
     : { view: 'faceon', hand: 'R', f, W, H, dist: 4.5, height: 1.0, ball: [280, 600] };
   const camTrue = makeCamera(setup);
   // the golfer's typed-in distance/height are off by up to ~10 %
-  const camFit = makeCamera({ ...setup, dist: setup.dist * (1 + gauss(r) * CAM_ERR), height: setup.height * (1 + gauss(r) * CAM_ERR) });
+  const typed = { ...setup, dist: setup.dist * (1 + gauss(r) * CAM_ERR), height: setup.height * (1 + gauss(r) * CAM_ERR) };
+  const camFit = makeCamera(typed);
   const gap = 1 / sc.fps, t0 = r() * gap, obs = [];
   for (let k = 1; k * gap - t0 <= sc.lost; k++) {
     const tau = k * gap - t0, p = rot(path(tau));
@@ -88,13 +93,29 @@ export function film(s, sc, seed) {
   }
   if (obs.length < 2) return null;
   const land = rot(s.land);
-  return { obs, camFit, gap, hla, truth: { carry: Math.hypot(land.x, land.y), x: land.x, y: land.y, z: s.land.z } };
+  return { obs, camFit, typed, gap, hla, truth: { carry: Math.hypot(land.x, land.y), x: land.x, y: land.y, z: s.land.z } };
 }
 
-/** A club-based prior like the app's: right club picked, typical player, so it is roughly but not exactly right. */
+// The app's prior (core.js priorFor): typicalLaunch(club, skill factor), nothing else known about the shot.
+// Each benchmark golfer gets a skill level that can reach the shot, and "hit" the club whose typical carry is
+// nearest to the real carry give or take a normal 8 % shot-to-shot spread, so the prior is a club average that
+// can be a club off, like in the app.
+const BAG = [['driver', 10.5], ['wood', 15], ['wood', 18], ['hybrid', 22], ['iron', 25], ['iron', 28], ['iron', 32], ['iron', 36], ['iron', 41], ['wedge', 45], ['wedge', 50], ['wedge', 56]].map(([type, loft]) => ({ type, loft }));
+const SKILLS = [0.68, 0.82, 0.9, 1.0];
+const typCarry = new Map();
+const carryOf = (club, f) => {
+  const key = club.loft + ':' + f;
+  if (!typCarry.has(key)) typCarry.set(key, simulate(typicalLaunch(club, f)).carry);
+  return typCarry.get(key);
+};
 export function priorFor(s, seed) {
-  const r = rng(seed * 7 + 3);
-  return { ballSpeed: s.v0 * (1 + gauss(r) * 0.1), vla: s.vla + gauss(r) * 3, spin: s.spin * (1 + gauss(r) * 0.25), hla: 0, spinAxis: 0 };
+  const r = rng(seed * 7 + 3), carry = Math.hypot(s.land.x, s.land.y);
+  const able = SKILLS.filter((f) => carryOf(BAG[0], f) >= carry * 0.9);
+  const f = (able.length ? able : [1.0])[Math.floor(r() * (able.length || 1))];
+  const want = carry * (1 + gauss(r) * SPREAD);
+  let best = BAG[0];
+  for (const c of BAG) if (Math.abs(carryOf(c, f) - want) < Math.abs(carryOf(best, f) - want)) best = c;
+  return typicalLaunch(best, f);
 }
 
 if (only !== 'physics') {
@@ -112,10 +133,10 @@ if (only !== 'physics') {
       const trueLand = fm?.truth ?? { carry: Math.hypot(s.land.x, s.land.y) };
       const pr = landAt(prior, zl);
       pe.push(Math.abs(Math.hypot(pr.x, pr.y) - trueLand.carry));
-      const oc = landAt({ ballSpeed: s.v0, vla: s.vla, hla: 0, spin: s.spin, spinAxis: 0 }, s.land.z);
+      const oc = landAt({ ballSpeed: s.v0, vla: s.vla, hla: 0, spin: s.spin, spinAxis: 0 }, s.land.z, 0.0213);
       orc.push(Math.abs(Math.hypot(oc.x, oc.y) - Math.hypot(s.land.x, s.land.y)));
       if (!fm) { ce.push(pe[pe.length - 1]); npts.push(0); continue; }
-      const fit = fitLaunch(fm.obs, fm.camFit, prior, { view: sc.view, frameGap: fm.gap, ...FIT_OPT });
+      const fit = fitLaunch(fm.obs, fm.camFit, prior, { view: sc.view, frameGap: fm.gap, ...(FIT_OPT.noCamFit ? {} : { camSetup: fm.typed }), ...FIT_OPT });
       const L = { ...fit.launch };
       if (!fit.measured.hla) L.hla = 0;
       ve.push(Math.abs(L.ballSpeed - s.v0)); ae.push(Math.abs(L.vla - s.vla));

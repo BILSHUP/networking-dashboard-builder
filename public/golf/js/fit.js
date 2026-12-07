@@ -83,7 +83,9 @@ export function nelderMead(fn, x0, steps, { maxIter = 400, tol = 1e-6 } = {}) {
  * obs    [{t,u,v}]  t = seconds after the last frame where the ball was still at rest
  * cam    from makeCamera()
  * prior  { ballSpeed, vla, spin, hla, spinAxis } typical launch for this club/player (+ learned tendencies)
- * o      { view, frameGap (s between last-still frame and first moving frame), z0, sigmaPx }
+ * o      { view, frameGap (s between last-still frame and first moving frame), z0, sigmaPx,
+ *          camSetup (the makeCamera options; when given, camera distance and height are refined too) }
+ * returns { launch, measured, rms, n, t0, duration, cam (the refined camera; draw the tracer with it) }
  */
 export function fitLaunch(obs, cam, prior, o = {}) {
   const view = o.view || 'dtl', gap = o.frameGap ?? 1 / 60, z0 = (o.z0 ?? 0) + 0.0213, sig = o.sigmaPx ?? 2;
@@ -96,8 +98,10 @@ export function fitLaunch(obs, cam, prior, o = {}) {
     axis: view === 'dtl' && n >= 8 && dur > 0.7,
   };
   if (!n) return { launch: { ...prior }, measured: { vla: false, speed: false, hla: false, axis: false }, rms: null, n: 0 };
-  const sSpeed = prior.ballSpeed * (measured.speed ? (o.speedSigma ?? (view === 'faceon' ? 0.5 : 0.3)) : 0.08);
-  const sHla = measured.hla ? 20 : 0.5, sAxis = measured.axis && !o.noAxis ? 12 : 0.5, sVla = 12;
+  // With the camera distance/height fitted (o.camSetup), the image no longer pins the scene's size, so the club prior
+  // on speed (a golfer's typical spread with one club, ~10 %) decides it together with the typed-in setup.
+  const sSpeed = prior.ballSpeed * (measured.speed ? (o.speedSigma ?? (o.camSetup && dur < (o.camMaxDur ?? 0.4) ? 0.1 : view === 'faceon' ? 0.5 : 0.3)) : 0.08);
+  const sHla = measured.hla ? 20 : o.hlaSigma ?? (view === 'faceon' ? 4 : 0.5), sAxis = measured.axis && !o.noAxis ? 12 : 0.5, sVla = 12;
   const tmax = obs[n - 1].t + 0.02, dt = 0.002;
   // Robust reprojection loss: a pseudo-Huber penalty so a few wrong detections (a club head, a bird) cannot drag
   // the whole flight. huber = threshold in sigmas; Infinity gives plain least squares.
@@ -106,10 +110,20 @@ export function fitLaunch(obs, cam, prior, o = {}) {
   // club prior with a soft prior (30 %). Without it, a long track's curvature was forced into speed and angle
   // (radar benchmark: DTL 1 s tracks predicted carry worse than 0.5 s ones). Spin stays "estimated" in the UI.
   const sSpin = dur >= (o.spinMinDur ?? 0.4) ? o.spinSigma ?? 0.3 : 0;
-  const unpack = (x) => ({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3], t0: x[4] * gap, spinK: sSpin ? Math.exp(x[5]) : 1 });
+  // Optional: the typed-in camera distance/height share an unknown scale error (o.scaleSigma, log). The image cannot
+  // see a uniformly scaled scene, so this lets the club prior on ball speed decide how big the scene is.
+  const sScale = o.scaleSigma ?? 0, iScale = sSpin ? 6 : 5;
+  // Optional: o.camSetup = the makeCamera() options the golfer typed in, o.camSigma = their log error. Then the
+  // camera distance and height are fitted too (each with its own soft prior), so a camera set up differently from
+  // what was typed bends the fit less.
+  // Only for short tracks (< 0.4 s, when spin is not fitted): with a long track the camera and spin freedoms together
+  // let model error leak into wild launch angles (benchmark: worse tails), and the track pins the geometry anyway.
+  const setup = o.camSetup && dur < (o.camMaxDur ?? 0.4) ? o.camSetup : null, sCam = setup ? o.camSigma ?? 0.06 : 0, iCam = iScale + (sScale ? 1 : 0);
+  const camFor = (x) => (sCam ? makeCamera({ ...setup, dist: setup.dist * Math.exp(x[iCam]), height: setup.height * Math.exp(x[iCam + 1]) }) : cam);
+  const unpack = (x) => ({ ballSpeed: x[0] * 10, vla: x[1], hla: x[2], spinAxis: x[3], t0: x[4] * gap, spinK: sSpin ? Math.exp(x[5]) : 1, scale: sScale ? Math.exp(x[iScale]) : 1 });
   const spinOf = (L) => Math.max(800, Math.min(12000, L.spinK * prior.spin * Math.pow(Math.max(0.3, L.ballSpeed / prior.ballSpeed), 0.9)));
   const cost = (x) => {
-    const L = unpack(x);
+    const L = unpack(x), cam = camFor(x);
     let pen = 0;
     if (L.ballSpeed < 2) pen += (2 - L.ballSpeed) ** 2 * 100;
     if (L.ballSpeed > 95) pen += (L.ballSpeed - 95) ** 2 * 100;
@@ -121,12 +135,17 @@ export function fitLaunch(obs, cam, prior, o = {}) {
     for (const ob of obs) {
       const tau = Math.max(0, ob.t - L.t0), fi = Math.min(pts.length - 1.001, tau / dt), i = Math.max(0, Math.floor(fi)), fr = fi - i;
       const a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)];
-      const p = cam.project([a.x + (b.x - a.x) * fr, a.y + (b.y - a.y) * fr, Math.max(0.0213, a.z + (b.z - a.z) * fr)]);
+      const k = 1 / L.scale;
+      const p = cam.project([(a.x + (b.x - a.x) * fr) * k, (a.y + (b.y - a.y) * fr) * k, Math.max(0.0213, a.z + (b.z - a.z) * fr) * k]);
       if (!p) { e += 1e4; continue; }
       e += rho(((p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2) / (sig * sig));
     }
     if (sSpin) e += (x[5] / sSpin) ** 2;
-    e += ((L.ballSpeed - prior.ballSpeed) / sSpeed) ** 2 + ((L.vla - prior.vla) / sVla) ** 2;
+    if (sScale) e += (x[iScale] / sScale) ** 2;
+    if (sCam) e += (x[iCam] / sCam) ** 2 + (x[iCam + 1] / sCam) ** 2;
+    // heavy-tailed: a thin or topped shot is far off the club's typical speed, and then the track should win
+    const hs = o.speedHuber ?? Infinity, zs = ((L.ballSpeed - prior.ballSpeed) / sSpeed) ** 2;
+    e += (Number.isFinite(hs) ? 2 * hs * hs * (Math.sqrt(1 + zs / (hs * hs)) - 1) : zs) + ((L.vla - prior.vla) / sVla) ** 2;
     e += ((L.hla - (prior.hla || 0)) / sHla) ** 2 + ((L.spinAxis - (prior.spinAxis || 0)) / sAxis) ** 2;
     return e + pen;
   };
@@ -136,21 +155,23 @@ export function fitLaunch(obs, cam, prior, o = {}) {
     const x0 = [(prior.ballSpeed * k) / 10, prior.vla, prior.hla || 0, prior.spinAxis || 0, 0.5];
     const st1 = [1, 4, 3, 3, 0.25], st2 = [0.3, 1, 1, 1, 0.1];
     if (sSpin) { x0.push(0); st1.push(sSpin); st2.push(sSpin / 3); }
+    if (sScale) { x0.push(0); st1.push(sScale); st2.push(sScale / 3); }
+    if (sCam) { x0.push(0, 0); st1.push(sCam, sCam); st2.push(sCam / 3, sCam / 3); }
     let r = nelderMead(cost, x0, st1, { maxIter: 350 });
     r = nelderMead(cost, r.x, st2, { maxIter: 250 });
     if (!best || r.f < best.f) best = r;
   }
-  const L = unpack(best.x);
+  const L = unpack(best.x), camFit = camFor(best.x);
   const launch = { ballSpeed: L.ballSpeed, vla: L.vla, hla: L.hla, spinAxis: L.spinAxis, spin: spinOf(L) };
   // reprojection RMS (pixels)
   const sim = simulate(launch, { z0 }, { dt, maxT: tmax });
   let se = 0;
   for (const ob of obs) {
     const tau = Math.max(0, ob.t - L.t0), i = Math.min(sim.pts.length - 1, Math.round(tau / dt)), a = sim.pts[i];
-    const p = cam.project([a.x, a.y, Math.max(0.0213, a.z)]);
+    const p = camFit.project([a.x / L.scale, a.y / L.scale, Math.max(0.0213, a.z) / L.scale]);
     if (p) se += (p[0] - ob.u) ** 2 + (p[1] - ob.v) ** 2;
   }
-  return { launch, measured, rms: Math.sqrt(se / n), n, t0: L.t0, duration: dur };
+  return { launch, measured, rms: Math.sqrt(se / n), n, t0: L.t0, duration: dur, scale: L.scale, cam: camFit };
 }
 
 /** Project a simulated flight into the image (for drawing the fitted tracer over the video). */
