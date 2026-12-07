@@ -8,7 +8,10 @@
     "build": "node scripts/generate-icons.mjs && next build",
     "start": "next start",
     "gen-icons": "node scripts/generate-icons.mjs",
-    "test:golf": "node --test golf-tests/*.test.mjs"
+    "test:golf": "node --test golf-tests/*.test.mjs",
+    "golf:bench": "node golf-tests/bench-detect.mjs",
+    "golf:clips": "node golf-tests/clip.mjs",
+    "golf:sample-clips": "node golf-tests/make-sample-clips.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "latest",

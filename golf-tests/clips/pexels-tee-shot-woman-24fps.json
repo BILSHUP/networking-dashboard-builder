@@ -1,0 +1,30 @@
+{
+ "name": "pexels-tee-shot-woman-24fps",
+ "file": "pexels-tee-shot-woman-24fps.mp4",
+ "ball": [
+  1790,
+  1966
+ ],
+ "target": [
+  1900,
+  1000
+ ],
+ "view": "dtl",
+ "start": 7.6,
+ "dur": 1.2,
+ "source": "https://www.pexels.com/video/16124073/",
+ "note": "Pexels stock clip 16124073, 4K 24 fps, camera dollying during the swing (parallax), ball ~4 px wide, flies up in front of the golfer. Checked by eye: impact frame 13, ball streak at about (409,312) in frame 14 (960-wide pixels). KNOWN FAILURE: detector fires early and follows camera-motion edges.",
+ "knownFail": true,
+ "expect": {
+  "impact": 13,
+  "track": [
+   [
+    14,
+    409,
+    312
+   ]
+  ],
+  "minMatch": 1,
+  "tolPx": 8
+ }
+}

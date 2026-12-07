@@ -37,3 +37,10 @@ yarn-error.log*
 # Office lock/temp files
 .~lock.*
 ~$*
+
+# golf clip harness: videos and generated overlays stay local (specs in golf-tests/clips/*.json are committed)
+/golf-tests/out/
+/golf-tests/clips/*.mp4
+/golf-tests/clips/*.mov
+/golf-tests/clips/*.MOV
+/golf-tests/clips/*.m4v

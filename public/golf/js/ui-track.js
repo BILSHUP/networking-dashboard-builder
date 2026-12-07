@@ -320,6 +320,12 @@ function draw() {
   }
   if (review) {
     if (T.res && T.cam && T.path) { drawTracer(g, u); if (!T.edit) drawStats(g, u); }
+    if (T.showC && T.det?.cands) { // what the detector saw in this frame: boxes = moving things it considered
+      const k0 = T.det.candFrames ? T.det.candFrames.indexOf(T.idx) : T.idx - T.det.impact;
+      g.strokeStyle = 'rgba(120,200,255,.85)'; g.lineWidth = 1 * k;
+      for (const b of T.det.cands[k0] || []) g.strokeRect(b.x - b.w / 2 - 2, b.y - b.h / 2 - 2, b.w + 4, b.h + 4);
+      g.lineWidth = 2 * k;
+    }
     if (T.edit) for (const o of T.obs) { g.fillStyle = o.frame === T.idx ? '#fff' : o.manual ? '#ffc24d' : '#62e07a'; g.beginPath(); g.arc(o.u, o.v, (o.frame === T.idx ? 5 : 3) * k, 0, 7); g.fill(); }
   }
   const big = $('.big', v);
@@ -362,12 +368,13 @@ function controls() {
       <div class="row">${B('use', 'Impact is about here →', 'pri grow')}${B('cam', 'Live camera')}</div>`;
   else if (T.step === 'review') h = `${T.res ? `<div class="row" style="margin-bottom:8px">${B('rp', '▶ Replay', 'sm pri')}<div class="row grow" style="gap:7px;justify-content:center">${TRACER_COLORS.map((c) => `<button class="swatch ${c === (s.tracer || TRACER_COLORS[0]) ? 'on' : ''}" data-col="${c}" style="background:${c}" aria-label="Tracer colour"></button>`).join('')}</div><button class="chip ${s.tracerStats ? 'on' : ''}" id="st">Stats</button></div>` : ''}
       <div class="row"><input type="range" id="fr" min="0" max="${(T.frames?.length || 1) - 1}" value="${T.idx}" class="grow"><span class="mut small" id="frn" style="width:64px;text-align:right"></span></div>
-      <div class="row" style="margin-top:6px"><span class="mut small grow">Tracer off? Scrub to a frame and tap the ball.</span>${T.res ? B('shr', 'Share', 'sm') : ''}${B('clr', 'Clear', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
+      <div class="row" style="margin-top:6px"><span class="mut small grow">Tracer off? Scrub to a frame and tap the ball.</span>${B('cands', T.showC ? 'Hide detections' : 'Show detections', 'sm')}${T.res ? B('shr', 'Share', 'sm') : ''}${B('clr', 'Clear', 'sm')}${B('new', T.src === 'live' && T.cap ? 'Next shot' : 'Done', 'sm')}</div>`;
   el.innerHTML = h;
   const on1 = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };
   on1('cam', startCam); on1('imp', () => $('#tfile', view()).click()); on1('arm', arm); on1('stop', stopCam);
   on1('re', () => { T.ball = T.target = null; set('mark'); }); on1('dis', () => { T.cap.disarm(); set('mark', ''); });
   on1('an', () => { set('busy', 'Analysing…'); setTimeout(analyze, 30); }); on1('use', extract);
+  on1('cands', () => { T.showC = !T.showC; controls(); draw(); });
   on1('clr', () => { stopPlay(); T.edit = true; T.path = null; T.obs = []; T.res = null; T.fit = null; $('#tres', view()).innerHTML = ''; draw(); }); on1('new', again);
   const ff = $('#ffps', el); if (ff) { ff.onchange = () => { s.fileFps = +ff.value; persist(); }; $('#fslow', el).onchange = (e) => { s.slowmo = +e.target.value; persist(); }; }
   const fr = $('#fr', el); if (fr) { const lab = () => ($('#frn', el).textContent = `frame ${T.idx + 1}${T.det && T.idx === T.det.impact ? ' ⚡' : ''}`); fr.oninput = () => { stopPlay(); T.edit = true; T.idx = +fr.value; if (T.det && T.fit) T.tau = Math.max(0.001, T.frames[T.idx].t - tImpact()); lab(); draw(); }; lab(); }

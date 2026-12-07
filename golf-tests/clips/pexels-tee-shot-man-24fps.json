@@ -1,0 +1,63 @@
+{
+ "name": "pexels-tee-shot-man-24fps",
+ "file": "pexels-tee-shot-man-24fps.mp4",
+ "ball": [
+  2180,
+  2000
+ ],
+ "target": [
+  2300,
+  1100
+ ],
+ "view": "dtl",
+ "start": 2.5,
+ "dur": 1.5,
+ "expect": {
+  "impact": 11,
+  "minPoints": 6,
+  "track": [
+   [
+    11,
+    511,
+    400
+   ],
+   [
+    12,
+    508.9,
+    332.7
+   ],
+   [
+    13,
+    507.1,
+    285.4
+   ],
+   [
+    14,
+    505.3,
+    252.7
+   ],
+   [
+    15,
+    503.6,
+    231.7
+   ],
+   [
+    16,
+    502.4,
+    216.4
+   ],
+   [
+    17,
+    500.9,
+    204.6
+   ],
+   [
+    18,
+    499.6,
+    195.1
+   ]
+  ]
+ },
+ "note": "Pexels stock clip 16139327 (free licence; download it from pexels.com and save under this name). 4K 24 fps, gimbal camera behind the golfer. Track checked by eye: ball streak rising from the tee, frames 11-18. No measured outcome, so no launch expectations.",
+ "source": "https://www.pexels.com/video/16139327/"
+}

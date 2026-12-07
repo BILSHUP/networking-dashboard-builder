@@ -98,11 +98,16 @@ export class LiveCapture {
     const a = this.armed;
     if (!a.ref) { if (this.ring.length >= 3) a.ref = new Uint8Array(g); return; }
     const sc = ballPatchScore(g, a.ref, this.W, this.H, a.bx, a.by, a.r);
-    a.hits = sc > a.thr ? a.hits + 1 : 0;
+    // learn how much the ball patch jitters while nothing happens (noise, compression, a breeze on the
+    // grass, a hand-held phone) and only fire well above that
+    const thr = Math.max(a.thr, a.floor * 2.5 + 6);
+    a.hits = sc > thr ? a.hits + 1 : 0;
+    if (!a.hits) a.floor = a.n < 10 ? Math.max(a.floor, sc) : a.floor * 0.97 + Math.min(sc, a.floor * 2) * 0.03;
+    a.n++;
     if (a.hits >= 2) { this.trigT = t; this.collect = this.ring; this.ring = []; this.onStatus?.('recording'); }
   }
   /** Start watching the ball at processing-pixel (bx,by). Fires onShot(frames) once it leaves. */
-  arm(bx, by, r = 4) { this.ring = []; this.collect = null; this.armed = { bx: Math.round(bx), by: Math.round(by), r: Math.max(3, Math.round(r)), ref: null, hits: 0, thr: 14 }; }
+  arm(bx, by, r = 4) { this.ring = []; this.collect = null; this.armed = { bx: Math.round(bx), by: Math.round(by), r: Math.max(3, Math.round(r)), ref: null, hits: 0, thr: 12, floor: 0, n: 0 }; }
   disarm() { this.armed = null; this.collect = null; this.ring = []; }
   stop() { this.running = false; this.disarm(); this.stream?.getTracks().forEach((t) => t.stop()); this.video.srcObject = null; }
 }
