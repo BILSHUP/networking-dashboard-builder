@@ -47,7 +47,7 @@ function clubSheet(c) {
       <div class="metric"><b>${st.n >= 3 ? fside(st.latMean).replace(' ' + du(), '') : '–'}</b><span>average miss</span></div>
       <div class="metric"><b>${st.n ? Math.round(st.missLeft * 100) + ' / ' + Math.round(st.missRight * 100) + '%' : '–'}</b><span>miss left / right</span></div>
     </div>
-    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n ? ` Camera correction learned for this club: ×${cor.distRatio.toFixed(2)} distance, ${cor.angBias >= 0 ? '+' : ''}${cor.angBias.toFixed(1)}° direction.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
+    ${st.points.length ? `<canvas class="plot" id="sc" style="height:180px"></canvas><p class="mut small" style="margin-top:4px">White = confirmed landing · yellow = camera estimate · red = mishit. ${st.nConfirmed} of ${st.n} confirmed.${cor.n && !cor.off ? ` From your marked shots, this club ${describeCor(cor).dist}; direction ${describeCor(cor).dir}.` : ''}</p>` : '<p class="mut">No shots yet with this club.</p>'}
     ${shots.length ? `<h3 style="margin-top:12px">Recent shots</h3><div class="list">${shots.map((s) => `<div data-s="${s.id}"><div class="grow">${new Date(s.ts).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${s.source === 'camera' ? '🎥' : '✍️'} ${esc(s.shape || '')} ${s.contact && s.contact !== 'solid' ? '· ' + esc(s.contact) : ''}</div><b>${fdn(shownTotal(s))}${isConfirmed(s) ? '' : '?'}</b></div>`).join('')}</div>` : ''}
     <h3 style="margin-top:14px">Club details</h3>
     <div class="grid3"><label class="f"><span>Name</span><input type="text" id="cn" value="${esc(c.name)}" maxlength="14"></label>
@@ -97,14 +97,14 @@ export function renderInsights() {
 // ---- Calibration: marked landings -> corrections + exportable test data ----------
 function calibCard() {
   const s = S.settings, all = labelledShots(S), cam = labelledShots(S, { cameraOnly: true }), cor = corrections(S), d = describeCor(cor);
-  const since = s.corrSince ? cam.filter((x) => x.ts >= s.corrSince).length : cam.length;
+  const since = s.corrSince ? cam.filter((x) => (x.actual.at || x.ts) >= s.corrSince).length : cam.length;
   const rounds = S.rounds.filter((r) => all.some((x) => x.roundId === r.id)).sort((a, b) => b.ts - a.ts);
   return `<div class="card"><h2>Calibration</h2>
     <p class="mut small">After tracking a shot, tell the app where it really landed (Track → <i>Where did it really land?</i>). ${cam.length} tracked shot${cam.length === 1 ? '' : 's'} marked so far${s.corrSince ? `, ${since} since you started again` : ''}.</p>
-    <label class="f"><span>Use my marked shots to adjust estimates</span><select id="useCor"><option value="1" ${s.useCorrections !== false ? 'selected' : ''}>On</option><option value="0" ${s.useCorrections === false ? 'selected' : ''}>Off — show what the camera measured</option></select></label>
-    ${s.useCorrections !== false && cor.n ? `<p class="small">Overall, your ball ${d.dist}; direction ${d.dir}. Each club also learns its own.</p>` : ''}
+    <label class="f"><span>Use my marked shots to adjust estimates</span><select id="useCor"><option value="1" ${s.useCorrections !== false ? 'selected' : ''}>On</option><option value="0" ${s.useCorrections === false ? 'selected' : ''}>Off (camera only)</option></select></label>
+    ${s.useCorrections !== false && cor.n ? `<p class="small">Overall (all clubs): your ball ${d.dist}; direction ${d.dir}. Each club also learns its own — see it on the club in Bag.</p>` : ''}
     <div class="row wrap" style="margin-top:6px"><button class="btn" id="lblc" ${all.length ? '' : 'disabled'}>Save as spreadsheet (CSV)</button><button class="btn" id="lblj" ${all.length ? '' : 'disabled'}>Full data for re-testing (JSON)</button></div>
-    ${rounds.length ? `<div class="row" style="margin-top:8px"><select id="lblr" class="grow">${rounds.map((r) => `<option value="${esc(r.id)}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select><button class="btn" id="lblrgo">Export round (CSV)</button></div>` : ''}
+    ${rounds.length ? `<label class="f" style="margin-top:8px"><span>One round</span><select id="lblr" style="width:100%">${rounds.map((r) => `<option value="${esc(r.id)}">${new Date(r.ts).toLocaleDateString()} · ${esc(r.course?.name || 'Round')} · ${all.filter((x) => x.roundId === r.id).length} marked</option>`).join('')}</select></label><button class="btn" id="lblrgo">Export this round (CSV)</button>` : ''}
     <p class="mut small" style="margin-top:8px">Includes a small picture and the camera info for each shot (${all.length} in total), for checking the tracker's accuracy.</p>
     ${cam.length ? '<button class="btn link" id="corReset">Start the adjustments again…</button>' : ''}</div>`;
 }

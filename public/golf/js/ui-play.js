@@ -248,7 +248,8 @@ export function shotSheet(s) {
   const c = clubById(s.clubId), L0 = s.launch, k = du() === 'm' ? 1 : 0.9144;
   // a mark may confirm only the distance or only the direction: leave the unknown half blank, never pre-fill a guess
   const dOk = isConfirmed(s), lOk = !!s.actual && s.actual.dirKnown !== false;
-  const d0 = dOk ? fdn(s.actual.total) : '', l0 = lOk ? String(Math.round((s.actual.lateral || 0) / k)) : '';
+  const d0 = dOk ? fdn(s.actual.total) : '', l0 = lOk ? String(Math.abs(Math.round((s.actual.lateral || 0) / k))) : '', side0 = lOk && Math.round((s.actual.lateral || 0) / k) ? (s.actual.lateral < 0 ? 'L' : 'R') : null;
+  const how = s.actual?.src === 'calib' ? { eye: 'your eyes', rangefinder: 'a rangefinder / GPS', monitor: 'a launch monitor' }[s.actual.how] : null;
   const el = sheet(`<h2>${esc(c?.name || 'Shot')} <span class="mut small">${new Date(s.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span></h2>
     <div class="grid3" style="margin-bottom:10px">
       <div class="metric"><b>${fdn(s.predicted?.total)}</b><span>estimated ${du()}</span></div>
@@ -259,21 +260,30 @@ export function shotSheet(s) {
     <label class="f"><span>Ball flight</span>${chipset('shape', SHAPE_NAMES, s.shape)}</label>
     <label class="f"><span>Contact</span>${chipset('contact', CONTACT_NAMES, s.contact, (x) => CONTACT_LABEL[x] || x)}</label>
     <div class="grid2"><label class="f"><span>Actual distance (${du()})</span><input type="number" id="ad" inputmode="numeric" value="${d0}" placeholder="e.g. 150"></label>
-    <label class="f"><span>Offline (${du()}, − left / + right)</span><input type="number" id="al" inputmode="numeric" value="${l0}" placeholder="e.g. 5"></label></div>
+    <div class="f"><span class="mut" style="display:block;font-size:12.5px;margin-bottom:3px">Offline (${du()})</span><div class="row"><input type="number" id="al" inputmode="decimal" min="0" value="${l0}" placeholder="e.g. 5" style="width:6em">${chipset('side', ['L', 'R'], side0, (x) => (x === 'L' ? 'Left' : 'Right'))}</div></div></div>
+    ${how ? `<p class="mut small">Marked from ${how}${s.actual.carry ? ` · carry ${fd(s.actual.carry)}` : ''}. Clear a box to un-confirm it.</p>` : ''}
     <div class="row"><button class="btn pri grow" id="save">Save</button><button class="btn bad" id="del">Delete shot</button></div>`);
-  const st = { shape: s.shape, contact: s.contact };
+  const st = { shape: s.shape, contact: s.contact, side: side0 };
   wireChips(el, st);
   $('#save', el).onclick = () => {
     s.shape = st.shape; s.contact = st.contact;
     const adv = $('#ad', el).value.trim(), alv = $('#al', el).value.trim(), ad = parseFloat(adv), al = parseFloat(alv);
-    if ((adv !== d0 || alv !== l0) && (isFinite(ad) || isFinite(al))) {
-      // keep what an in-app mark already knew (carry, where the numbers came from); update only what was typed
-      const a = s.actual || {}, hasD = isFinite(ad) || dOk, hasL = isFinite(al) || lOk;
-      const total = isFinite(ad) ? ad * k : dOk ? a.total : s.predicted?.total ?? 0;
-      const lateral = isFinite(al) ? al * k : lOk ? a.lateral : s.predicted?.lateral ?? 0;
-      s.actual = { total, lateral, src: a.src === 'calib' ? 'calib' : 'typed', at: Date.now(), distKnown: hasD, dirKnown: hasL,
-        ...(a.src === 'calib' ? { how: a.how, carry: isFinite(ad) ? null : a.carry ?? null } : {}) };
-      if (s.start && s.aim != null) Object.assign(s.actual, offset(s.start, s.aim, total, lateral));
+    if ((adv && !(ad > 0)) || (alv && !(al >= 0))) return toast('Check the numbers');
+    if (al > 0 && !st.side) return toast('Say whether it finished left or right');
+    const dEdit = adv !== d0, lEdit = alv !== l0 || (al > 0 && st.side !== side0);
+    if (dEdit || lEdit) {
+      // update only the half that was edited; keep what the mark already knew (carry, source, tap) for the rest
+      const a = { ...(s.actual || {}) }; delete a.lat; delete a.lng; delete a.excluded;
+      let distKnown = dOk, dirKnown = lOk;
+      if (dEdit) { distKnown = !!adv; a.total = distKnown ? ad * k : s.predicted?.total ?? 0; a.carry = null; a.totalFrom = distKnown ? 'typed' : 'estimate'; }
+      else if (!dOk) a.total = s.predicted?.total ?? 0;
+      if (lEdit) { dirKnown = !!alv; a.lateral = dirKnown ? al * k * (st.side === 'L' ? -1 : 1) : s.predicted?.lateral ?? 0; delete a.tapAngle; }
+      else if (!lOk) a.lateral = s.predicted?.lateral ?? 0;
+      if (!distKnown && !dirKnown) s.actual = null;
+      else {
+        s.actual = { ...a, src: a.src === 'calib' ? 'calib' : 'typed', at: Date.now(), distKnown, dirKnown };
+        if (distKnown && s.start && s.aim != null) Object.assign(s.actual, offset(s.start, s.aim, s.actual.total, s.actual.lateral));
+      }
     }
     changed(); el.close();
   };
@@ -316,7 +326,7 @@ export function scorecard(r) {
   const row = (h) => { const s = holeScore(r, h), d = s.strokes ? s.strokes - h.par : null; return `<tr><td>${h.n}</td><td>${h.par}</td><td class="${d == null ? '' : d < 0 ? 'under' : d > 0 ? 'over' : ''}">${s.strokes ?? '·'}</td><td>${s.strokes ? s.putts : '·'}</td><td>${S.shots.filter((x) => x.roundId === r.id && x.hole === h.n).length || '·'}</td></tr>`; };
   const el = sheet(`<h2>${esc(r.course?.name || 'Round')}</h2><p class="mut small">${new Date(r.ts).toLocaleDateString()} · ${t.played} holes played${t.played ? ` · ${t.strokes} strokes (${t.diff > 0 ? '+' : ''}${t.diff}) · ${t.putts} putts` : ''}</p>
     <table class="sc"><tr><th>Hole</th><th>Par</th><th>Score</th><th>Putts</th><th>Shots tracked</th></tr>${r.holes.map(row).join('')}<tr><th>Total</th><th>${r.holes.reduce((a, h) => a + h.par, 0)}</th><th>${t.strokes || '·'}</th><th>${t.putts || '·'}</th><th></th></tr></table>
-    ${(() => { const n = labelledShots(S, { roundId: r.id }).length; return n ? `<p class="mut small" style="margin-top:10px">${n} shot${n === 1 ? '' : 's'} in this round ${n === 1 ? 'has' : 'have'} a confirmed landing.</p><div class="row"><button class="btn grow" id="lblround">Save this round's marked shots (CSV)</button><button class="btn" id="lblroundj">JSON</button></div>` : ''; })()}
+    ${(() => { const n = labelledShots(S, { roundId: r.id }).length; return n ? `<p class="mut small" style="margin-top:10px">${n} shot${n === 1 ? '' : 's'} in this round ${n === 1 ? 'has' : 'have'} a confirmed landing.</p><div class="row"><button class="btn grow" id="lblround">Marked shots (CSV)</button><button class="btn" id="lblroundj">JSON</button></div>` : ''; })()}
     <div class="row" style="margin-top:12px">${r.id === S.activeRoundId ? '' : (r.done ? '<button class="btn grow" id="resume">Resume round</button>' : '')}<button class="btn bad" id="delr">Delete round</button></div>`);
   const exr = async (format) => { const n = await downloadLabelled(S, { roundId: r.id, format }); toast(`Exported ${n} shot${n === 1 ? '' : 's'}`); };
   const lb = $('#lblround', el); if (lb) { lb.onclick = () => exr('csv'); $('#lblroundj', el).onclick = () => exr('json'); }

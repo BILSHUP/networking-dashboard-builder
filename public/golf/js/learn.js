@@ -145,7 +145,9 @@ export function corrections(state, clubId) {
   };
   const g = calc(rows, 5, 1, null, 0);
   if (!clubId) return g;
-  const c = calc(rows.filter((s) => s.clubId === clubId), 4, g.distRatio, g.carryRatio, g.angBias);
+  const mine = rows.filter((s) => s.clubId === clubId), dOwn = calc(mine, 4, g.distRatio, g.distRatio, g.angBias).distRatio;
+  // a club's carry leans on its own distance correction, scaled by how carry relates to total over all clubs
+  const c = calc(mine, 4, g.distRatio, (dOwn * g.carryRatio) / g.distRatio, g.angBias);
   return { ...c, global: g };
 }
 

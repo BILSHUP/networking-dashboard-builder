@@ -134,10 +134,10 @@ export function curPos() {
 export function setActual(shot, p, src = 'drag') {
   if (!shot.start || shot.aim == null) return;
   const d = decompose(shot.start, shot.aim, p);
-  shot.actual = { lat: p.lat, lng: p.lng, total: d.along, lateral: d.right, src };
+  shot.actual = { lat: p.lat, lng: p.lng, total: d.along, lateral: d.right, src, at: Date.now() };
 }
 export function setActualManual(shot, total, lateral = 0) {
-  shot.actual = { total, lateral, src: 'typed' };
+  shot.actual = { total, lateral, src: 'typed', at: Date.now() };
   if (shot.start && shot.aim != null) Object.assign(shot.actual, offset(shot.start, shot.aim, total, lateral));
 }
 

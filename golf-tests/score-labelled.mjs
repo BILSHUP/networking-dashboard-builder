@@ -7,6 +7,7 @@
 // landing. It also reports what the app said at the time, so a code change can be judged on real shots:
 // if "refit" errors go down after a change, the change helped.
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { makeCamera, fitLaunch } from '../public/golf/js/fit.js';
 import { simulate, DEG } from '../public/golf/js/physics.js';
 
@@ -53,7 +54,7 @@ export function scoreLabelled(exports) {
   return { shots: rows.length, saved: { ...sum(err.saved), distPct: mean(err.distPct.saved) }, app: { ...sum(err.app), distPct: mean(err.distPct.app) }, refit: { ...sum(err.refit), distPct: mean(err.distPct.refit) }, rows };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const files = process.argv.slice(2);
   if (!files.length) { console.error('usage: node golf-tests/score-labelled.mjs export.json [...]'); process.exit(1); }
   const res = scoreLabelled(files.map((f) => JSON.parse(readFileSync(f, 'utf8'))));
