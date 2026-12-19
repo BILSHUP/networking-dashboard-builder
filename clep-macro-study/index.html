@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLEP Macro cram guide</title>
+<meta name="claude:search" content="A one-page cram guide for the CLEP Principles of Macroeconomics exam: exam format, section weights, a one-to-two-day study plan, formula and cause-and-effect cheat sheet, short lessons for every section, and a self-grading practice quiz with a timed mock exam. Black-and-white timetable look with red accents and large percentage numerals.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--red:light-dark(#e4002b,#ff4d6a);--grey:light-dark(#666,#a3a3a3);--panel:light-dark(#f2f2f2,#1a1a1a);--rule:light-dark(#d6d6d6,#2c2c2c);--ok:light-dark(#0a7a3d,#4cd38a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,6vw,52px);letter-spacing:-.01em}
+h2{font-size:clamp(28px,4vw,40px);margin-bottom:.5em}
+h3{font-size:20px;margin:1.4em 0 .4em}
+p{margin:.5em 0;max-width:70ch}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px);border-top:8px solid var(--ink)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:clamp(18px,2.2vw,22px);max-width:60ch;margin:.6em 0 1em}
+.muted{color:var(--grey)}
+.small{font-size:14px}
+.red{color:var(--red)}
+nav.scroll{display:flex;gap:4px 22px;overflow-x:auto;white-space:nowrap;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule);font-weight:600;position:sticky;top:0;background:var(--bg);z-index:5}
+nav.scroll a{text-decoration:none;padding:8px 0}
+nav.scroll a:hover{color:var(--red)}
+@media(max-width:900px){nav.scroll{position:static}}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);margin:1.2em 0 2em}
+.facts div{padding:12px 14px 12px 0;border-right:1px solid var(--rule)}
+.facts div:last-child{border-right:0}
+.facts b{display:block;font-stretch:112%;font-size:clamp(26px,3.4vw,36px);line-height:1.05}
+.facts span{font-size:14px;color:var(--grey)}
+/* weight rows: huge numerals in left column */
+.row{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:4px 24px;padding:14px 0;border-bottom:1px solid var(--rule);align-items:start}
+.num{font-stretch:112%;font-weight:800;font-size:clamp(32px,4.6vw,52px);line-height:1}
+.row.hot .num{color:var(--red)}
+.row h3{margin:0 0 4px;font-size:19px}
+.bar{height:10px;background:var(--panel);margin-top:8px}
+.bar i{display:block;height:100%;background:var(--ink)}
+.row.hot .bar i{background:var(--red)}
+.tag{display:inline-block;font-size:13px;font-weight:700;color:var(--red);margin-left:6px}
+@media(max-width:560px){.row{grid-template-columns:minmax(0,1fr)}}
+/* plan */
+.day{margin-top:1.6em}
+.step{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:4px 24px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.step .num{font-size:clamp(26px,3.4vw,36px)}
+@media(max-width:560px){.step{grid-template-columns:minmax(0,1fr)}}
+/* cheat sheet */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px 40px}
+.f{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:2px 14px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.f b{font-weight:700}
+.f code{font:600 15px/1.45 Archivo,sans-serif;font-stretch:100%}
+.chain{padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.chain b{display:block;font-size:14px;color:var(--red)}
+ul{padding-left:1.1em;margin:.4em 0}li{margin:.25em 0}
+/* lessons */
+.lesson{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:4px 24px;padding:26px 0;border-bottom:2px solid var(--ink)}
+.lesson .num{font-size:clamp(30px,4vw,46px)}
+.lesson .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 36px}
+.lesson h3{margin-top:.2em}
+@media(max-width:720px){.lesson{grid-template-columns:minmax(0,1fr)}}
+svg.fig{width:100%;max-width:340px;height:auto;display:block;margin:8px 0}
+svg.fig text{font:600 13px Archivo,sans-serif;fill:currentColor}
+/* quiz */
+#quiz{background:var(--panel);padding:clamp(16px,3vw,32px);margin-top:1em}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+button,select{font:inherit;font-size:16px;min-height:44px;padding:8px 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;border-radius:0}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button.on{background:var(--ink);color:var(--bg)}
+button.go{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+.chip{font-size:15px;padding:6px 12px}
+#qmeta{font-size:14px;color:var(--grey);margin:14px 0 6px;display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between}
+#qtext{font-size:clamp(18px,2.2vw,21px);font-weight:600;max-width:70ch;margin:0 0 14px}
+#opts{display:grid;gap:8px;max-width:820px}
+#opts button{text-align:left;display:grid;grid-template-columns:2em minmax(0,1fr);align-items:start;font-weight:500;border-width:1px;border-color:var(--rule)}
+#opts button b{font-weight:800}
+#opts button.right{border:2px solid var(--ok);color:var(--ok)}
+#opts button.wrong{border:2px solid var(--red);color:var(--red)}
+#opts button.pick{border:2px solid var(--ink);background:var(--ink);color:var(--bg)}
+#fb{max-width:820px;margin-top:14px;padding:14px 16px;background:var(--bg);border-left:6px solid var(--ink);display:none}
+#fb.show{display:block}
+#fb.ok{border-color:var(--ok)}#fb.no{border-color:var(--red)}
+#nav2{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+#timer{font-stretch:112%;font-weight:800;font-size:22px;margin-left:auto}
+#score{margin-top:22px}
+.srow{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) 70px;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.srow .bar{margin:0}
+.srow .bar i{background:var(--ok)}
+#results{display:none;margin-top:14px}
+#results.show{display:block}
+.miss{padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px;max-width:820px}
+/* voices + resources */
+.res{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:4px 24px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.res .num{font-size:22px}
+@media(max-width:560px){.res{grid-template-columns:minmax(0,1fr)}}
+footer{padding:28px max(5vw,16px);border-top:8px solid var(--ink);font-size:14px;color:var(--grey)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band" style="border-top-width:14px">
+<div class="wrap">
+<h1>CLEP Macro cram guide</h1>
+<p class="lede">Most of your hours go to three linked sections: <b>fiscal and monetary policy</b>, <b>money and banking</b>, and <b>AD/AS</b>. Together they're 50 to 65% of the exam, and they all use the same few graphs. Then cover the rest once so nothing is a total surprise.</p>
+<div class="facts" id="facts"></div>
+<div id="weights"></div>
+<p class="small muted">Weights are from the live College Board exam page, which hasn't changed since at least 2021. An older 2019 College Board PDF and many prep sites still show 8–12% for basics and 9–13% for open economy; those numbers are out of date. On calculators, College Board's own pages conflict: the calculator policy page doesn't list Macroeconomics, but the Macro sample-question page says an online scientific calculator "will be available." Practice by hand; if one shows up, it's a bonus.</p>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#plan">Plan</a><a href="#sheet">One-page summary</a><a href="#lessons">Lessons</a><a href="#practice">Practice quiz</a><a href="#voices">What test-takers say</a><a href="#resources">Resources</a>
+</nav>
+
+<!-- ================= PLAN ================= -->
+<section class="band" id="plan">
+<div class="wrap">
+<h2>Study plan</h2>
+<p>Built for one full day today, an optional half-day tomorrow, and a short warm-up on exam morning. Practice is ordered by weight: the policy, money and AD/AS blocks come first while you're fresh.</p>
+<div class="day"><h3>Today, about 7 hours</h3><div id="today"></div></div>
+<div class="day"><h3>Tomorrow, if you can, 2 to 4 hours</h3><div id="tomorrow"></div></div>
+<div class="day"><h3>Exam morning and during the test</h3><div id="examday"></div></div>
+</div>
+</section>
+
+<!-- ================= CHEAT SHEET ================= -->
+<section class="band" id="sheet">
+<div class="wrap">
+<h2>One-page summary</h2>
+<p>Everything you need on one screen. Re-read it at the end of today and on exam morning.</p>
+<div class="grid">
+<div>
+<h3>Formulas</h3>
+<div id="formulas"></div>
+</div>
+<div>
+<h3>Cause-and-effect chains</h3>
+<div id="chains"></div>
+<h3>Graphs to draw from memory</h3>
+<ul id="graphs"></ul>
+</div>
+</div>
+<h3>Traps that cost people points</h3>
+<div class="grid"><ul id="traps1"></ul><ul id="traps2"></ul></div>
+</div>
+</section>
+
+<!-- ================= LESSONS ================= -->
+<section class="band" id="lessons">
+<div class="wrap">
+<h2>Lessons, heaviest section first</h2>
+<p>Each lesson is the minimum you need for that section. Read one, then drill that section in the practice quiz before moving on.</p>
+<div id="lessonlist"></div>
+</div>
+</section>
+
+<!-- ================= QUIZ ================= -->
+<section class="band" id="practice">
+<div class="wrap">
+<h2>Practice quiz</h2>
+<p>CLEP-style, five choices each. <b>Practice</b> shows the answer after every question. <b>Mock exam</b> is 40 questions in 45 minutes, weighted like the real test, scored at the end. Keys: 1 to 5 or A to E to answer, Enter for next.</p>
+<div id="quiz">
+<div class="ctrls" id="secchips" role="group" aria-label="Sections"></div>
+<div class="ctrls">
+<select id="kind" aria-label="Question type"><option value="all">All question types</option><option value="calc">Math only</option><option value="graph">Graphs and shifts</option><option value="concept">Concepts and definitions</option></select>
+<button id="bPractice" class="on">Practice</button>
+<button id="bMock">Mock exam: 40 Q, 45 min</button>
+<button id="bMissed">Redo missed (<span id="nMissed">0</span>)</button>
+<button id="bReset">Reset my stats</button>
+</div>
+<div id="qmeta"><span id="qpos"></span><span id="qsec"></span></div>
+<p id="qtext"></p>
+<div id="opts"></div>
+<div id="fb" aria-live="polite"></div>
+<div id="nav2">
+<button id="bBack">Back</button>
+<button id="bNext" class="go">Next</button>
+<button id="bFinish" class="go" style="display:none">Finish and score</button>
+<span id="timer"></span>
+</div>
+<div id="results"></div>
+<div id="score"><h3>Your accuracy by section</h3><div id="srows"></div><p class="small muted">Saved in this browser only. Aim for 70% or better in every section before exam day.</p></div>
+</div>
+</div>
+</section>
+
+<!-- ================= VOICES ================= -->
+<section class="band" id="voices">
+<div class="wrap">
+<h2>What test-takers say</h2>
+<p>Reddit and the DegreeForum threads blocked automated access, so I couldn't read recent 2025–2026 first-hand posts. What's here comes from older forum reports (2006–2015), College Confidential (2013), and recent prep-site authors who took the exam. Treat it as direction, not data. Searching r/clep for "macroeconomics" yourself is worth 10 minutes tonight.</p>
+<div id="voicelist"></div>
+</div>
+</section>
+
+<!-- ================= RESOURCES ================= -->
+<section class="band" id="resources">
+<div class="wrap">
+<h2>Best resources for a short runway</h2>
+<div id="reslist"></div>
+</div>
+</section>
+
+<footer><div class="wrap" id="sources"></div></footer>
+
+<script src="questions.js"></script>
+<script>
+{
+/* ---------------- DATA ---------------- */
+const SEC = {
+  S:{name:"Inflation, unemployment and stabilization policies", short:"Policy", w:[20,25]},
+  F:{name:"Financial sector", short:"Money and banking", w:[15,20]},
+  N:{name:"National income and price determination", short:"AD/AS", w:[15,20]},
+  M:{name:"Measurement of economic performance", short:"Measurement", w:[12,16]},
+  B:{name:"Basic economic concepts", short:"Basics", w:[12,15]},
+  O:{name:"Open economy: international finance", short:"Open economy", w:[5,10]},
+  G:{name:"Economic growth and productivity", short:"Growth", w:[5,10]}
+};
+const BLURB = {
+  S:"Fiscal and monetary policy, policy mix, deficits and debt, short- and long-run Phillips curve, expectations",
+  F:"Money, stocks and bonds, present value, banks and the money multiplier, Fed tools, money market, loanable funds, real vs. nominal rates",
+  N:"Aggregate demand and supply, sticky wages, multiplier and crowding out, gaps, business cycle",
+  M:"Circular flow, GDP and what counts, real vs. nominal, price indexes, costs of inflation, unemployment types and rate",
+  B:"Opportunity cost, PPC, comparative advantage and trade, supply and demand, price ceilings, floors and tariffs",
+  O:"Balance of payments, foreign exchange market, appreciation and depreciation, capital flows",
+  G:"Measuring growth, human and physical capital, R&D and technology, growth policy"
+};
+const FACTS = [
+  ["~80","questions, some unscored pretest items"],
+  ["90","minutes, about 67 seconds each"],
+  ["5","answer choices, A to E"],
+  ["50","scaled score earns 3 credits (scale is 20 to 80)"],
+  ["0","penalty for guessing: answer everything"],
+  ["By hand","plan to do the math without a calculator"],
+  ["3 mo","wait before you can retake it"]
+];
+const ORDER = ["S","F","N","M","B","O","G"];
+
+const TODAY = [
+  ["0:00","Diagnostic, 30 min","Do the 12 free official sample questions on College Board's site (link in Resources). They're the closest thing to the real exam. Then do 10 questions here in Practice mode. Don't study first; note which sections you miss."],
+  ["0:30","Policy, 90 min","Read the Policy lesson. Draw the Phillips curves and the AD/AS policy shifts by hand. Drill Policy questions until you're at 80%."],
+  ["2:00","Money and banking, 75 min","Read the lesson. Work every money-multiplier question until the three cases (cash deposit, Fed buys from a bank, Fed buys from the public) are automatic. Drill to 80%."],
+  ["3:15","Break, 15 min","Walk away from the screen. Breaks help retention."],
+  ["3:30","AD/AS and multipliers, 75 min","Read the AD/AS lesson. Do all the multiplier math by hand. Draw: AD right, AD left, SRAS left, and a recessionary gap closing on its own."],
+  ["4:45","Measurement, 45 min","GDP in or out, price indexes, inflation rate, unemployment rate and types. These are easy points: get every one right."],
+  ["5:30","Basics, 40 min","Comparative advantage tables (both kinds), PPC, supply and demand double shifts, price floors, ceilings and tariffs."],
+  ["6:10","Open economy and growth, 35 min","The capital-flows-to-currency chain, the balance of payments, and what shifts the PPC and LRAS. Small sections, but sample questions hit them."],
+  ["6:45","Redo missed, 30 min","Click Redo missed until the count is near zero, then re-read the one-page summary and stop."]
+];
+const TOMORROW = [
+  ["0:00","Mock exam, 45 min","Mock exam mode: 40 questions, timed, no hints. It's weighted like the real test."],
+  ["0:45","Fix the weakest section, 45 min","Re-read that lesson, then drill only that section. If you have time, watch one review video on it (see Resources)."],
+  ["1:30","Second mock, 45 min","A fresh mock draws a different mix of questions. Aim for 70% or better."],
+  ["2:15","Redo missed and summary, 30 min","Clear the missed list. Read the one-page summary one more time and stop."]
+];
+const EXAMDAY = [
+  ["20 min","Warm up","Read the one-page summary. On paper, draw AD/AS, money market, loanable funds, Phillips curves, and the foreign exchange market. Learn nothing new."],
+  ["Pace","About 1 minute each","At ~80 questions in 90 minutes you have a little over a minute per question. Mark long math questions and come back. Never leave one blank: there's no guessing penalty."],
+  ["Read","Watch the wording","Circle NOT, EXCEPT, short run vs. long run, and real vs. nominal. Many wrong answers are the right idea in the wrong time frame."],
+  ["Draw","Use the scratch paper","For any 'what happens to price level and output' question, sketch the graph and shift it. It takes 10 seconds and prevents sign errors."]
+];
+
+const FORMULAS = [
+  ["GDP (spending)","GDP = C + I + G + (X − M)","500+150+200+(50−80) = 820"],
+  ["GDP deflator","Nominal ÷ Real × 100","1,200 ÷ 1,000 × 100 = 120"],
+  ["Real GDP","Nominal ÷ (Deflator ÷ 100)","2,200 ÷ 1.10 = 2,000"],
+  ["CPI","Basket now ÷ basket in base year × 100","275 ÷ 250 × 100 = 110"],
+  ["Inflation rate","(New − Old) ÷ Old × 100","CPI 200 → 210 = 5%"],
+  ["Unemployment rate","Unemployed ÷ Labor force × 100","10 ÷ (150+10) = 6.25%"],
+  ["Participation rate","Labor force ÷ Adult population × 100","160 ÷ 200 = 80%"],
+  ["MPC and MPS","MPC + MPS = 1","MPC 0.8 → MPS 0.2"],
+  ["Spending multiplier","1 ÷ MPS","MPS 0.2 → 5; +$10 G → +$50 GDP"],
+  ["Tax multiplier","−MPC ÷ MPS","MPC 0.8 → −4; $10 tax cut → +$40"],
+  ["Balanced budget","G and T change equally → multiplier 1","+$100 G and T → +$100 GDP"],
+  ["Money multiplier","1 ÷ reserve ratio","10% → 10; 20% → 5"],
+  ["Max new money","Excess reserves × money multiplier","$900 × 10 = $9,000"],
+  ["Real interest rate","Nominal − expected inflation","7% − 3% = 4%"],
+  ["Quantity theory","M × V = P × Y","500 × 4 = 2,000"],
+  ["Present value","Future value ÷ (1 + r)ⁿ","$1,100 in 1 yr at 10% = $1,000 today"],
+  ["Rule of 70","Years to double = 70 ÷ growth %","2% → 35 years"],
+  ["Real GDP growth","≈ Nominal growth − inflation","8% − 3% = 5%"]
+];
+const CHAINS = [
+  ["Expansionary monetary (easy money)","Fed buys bonds (or lowers discount rate, reserve requirement, or interest on reserves) → bank reserves ↑ → money supply ↑ → interest rate ↓ → investment ↑ → AD shifts right → real GDP ↑, price level ↑, unemployment ↓ → dollar depreciates → net exports ↑"],
+  ["Contractionary monetary (tight money)","Fed sells bonds → reserves ↓ → money supply ↓ → interest rate ↑ → investment ↓ → AD left → price level ↓ (inflation falls), real GDP ↓ → dollar appreciates → net exports ↓"],
+  ["Expansionary fiscal","Government spending ↑ or taxes ↓ → AD right → real GDP ↑, price level ↑ → government borrows → real interest rate ↑ → private investment ↓ (crowding out) → dollar appreciates → net exports ↓"],
+  ["Negative supply shock","Oil or wage costs ↑ → SRAS left → price level ↑ and real GDP ↓ (stagflation) → short-run Phillips curve shifts right"],
+  ["Long-run self-correction","Recessionary gap → wages fall → SRAS right → back to potential output at a lower price level. Inflationary gap → wages rise → SRAS left → back to potential at a higher price level"],
+  ["Capital flows and the dollar","U.S. interest rates ↑ → foreigners buy U.S. assets → demand for dollars ↑ → dollar appreciates → U.S. exports ↓, imports ↑ → net exports ↓"]
+];
+const GRAPHS = [
+  "AD/AS with LRAS: label price level, real GDP, potential output, and the gap",
+  "Money market: vertical money supply, downward money demand, nominal interest rate",
+  "Loanable funds: supply = saving, demand = borrowing, real interest rate",
+  "Phillips curves: downward short-run, vertical long-run at the natural rate",
+  "Foreign exchange market for dollars: price = yen (or euros) per dollar",
+  "Production possibilities curve: inside, on, outside, outward shift"
+];
+const TRAPS1 = [
+  "<b>Fiscal vs. monetary.</b> Congress and the President change G and taxes. The Fed buys or sells bonds and sets rates. A 'raise government spending' answer is never a Fed action.",
+  "<b>Money multiplier cases.</b> A cash deposit adds only excess reserves × multiplier ($9,000 on $1,000 at 10%). The Fed buying bonds from a bank adds the full amount × multiplier ($10,000).",
+  "<b>Short run vs. long run.</b> In the long run, output returns to potential, so only the price level changes.",
+  "<b>Price level changes move you along AD.</b> They don't shift it.",
+  "<b>Inflation rate vs. index points.</b> CPI 200 → 210 is 5%, not 10%."
+];
+const TRAPS2 = [
+  "<b>Unemployment rate denominator</b> is the labor force, not the population. Discouraged workers aren't in the labor force.",
+  "<b>Not in GDP:</b> transfer payments, used goods, stocks and bonds, intermediate goods, unpaid housework.",
+  "<b>Investment in GDP</b> means new capital goods, new houses and inventories, not buying stock.",
+  "<b>Trade deficit vs. budget deficit.</b> Imports > exports vs. spending > taxes. Different things.",
+  "<b>Nominal vs. real interest rate.</b> The money market sets the nominal rate; loanable funds sets the real rate."
+];
+
+const LESSONS = {
+S:`<div class="cols"><div>
+<h3>Unemployment</h3>
+<ul><li><b>Frictional:</b> between jobs or searching (new grads, people who quit for something better).</li>
+<li><b>Structural:</b> skills or location don't match the jobs, often from new technology. Lasts longer.</li>
+<li><b>Cyclical:</b> caused by recessions. This is what policy fights.</li>
+<li><b>Natural rate</b> = frictional + structural, roughly 4 to 5%. Full employment means cyclical = 0, not 0% unemployment.</li></ul>
+<h3>Inflation</h3>
+<ul><li><b>Demand-pull:</b> AD shifts right ("too much money chasing too few goods").</li>
+<li><b>Cost-push:</b> SRAS shifts left (oil, wages).</li>
+<li>Unexpected inflation <b>helps borrowers</b> with fixed-rate loans and <b>hurts lenders, savers, and people on fixed incomes</b>.</li></ul>
+<h3>Phillips curve</h3>
+<svg class="fig" viewBox="0 0 340 210" role="img" aria-label="Short-run Phillips curve sloping down, long-run Phillips curve vertical at the natural rate">
+<line x1="40" y1="12" x2="40" y2="180" stroke="currentColor" stroke-width="2"/><line x1="40" y1="180" x2="330" y2="180" stroke="currentColor" stroke-width="2"/>
+<path d="M70 40 Q130 150 300 165" fill="none" stroke="var(--red)" stroke-width="3"/>
+<line x1="170" y1="20" x2="170" y2="180" stroke="currentColor" stroke-width="3"/>
+<text x="176" y="30">LRPC</text><text x="262" y="152">SRPC</text>
+<text x="4" y="22">Infl.</text><text x="210" y="200">Unemployment rate</text><text x="140" y="200">u*</text>
+</svg>
+<ul><li><b>Short run:</b> slopes down, so lower unemployment comes with higher inflation.</li>
+<li><b>Long run:</b> vertical at the natural rate. No lasting trade-off.</li>
+<li>An AD shift is a <b>move along</b> the SRPC. An SRAS shift or a change in expected inflation <b>shifts</b> the SRPC the opposite way (SRAS left → SRPC right).</li></ul>
+</div><div>
+<h3>Fiscal policy (Congress and the President)</h3>
+<ul><li><b>Expansionary</b> (recession): raise G, cut taxes, raise transfers → AD right.</li>
+<li><b>Contractionary</b> (inflation): cut G, raise taxes → AD left.</li>
+<li><b>Automatic stabilizers</b> need no new law: unemployment insurance, welfare, progressive income tax.</li>
+<li><b>Problems:</b> long lags (Congress has to agree), <b>crowding out</b> (borrowing raises interest rates and cuts private investment), deficits add to the debt.</li>
+<li><b>Deficit</b> = one year's shortfall. <b>Debt</b> = all past deficits added up.</li></ul>
+<h3>Monetary policy (the Fed)</h3>
+<ul><li><b>Easy money</b> (recession): buy bonds, lower the discount rate, lower the reserve requirement, lower interest on reserves → interest rates fall → investment and AD rise.</li>
+<li><b>Tight money</b> (inflation): do the opposite.</li>
+<li>Monetary policy works best when investment is sensitive to interest rates. It has shorter decision lags than fiscal policy.</li></ul>
+<h3>Schools of thought</h3>
+<ul><li><b>Keynesian:</b> wages are sticky, recessions can last, use active fiscal policy.</li>
+<li><b>Classical:</b> markets self-correct; LRAS is vertical.</li>
+<li><b>Monetarist:</b> MV = PY; inflation comes from too much money growth; prefer steady money growth rules.</li>
+<li><b>Supply-side:</b> cut marginal tax rates to boost work, saving and investment → AS right.</li></ul>
+<h3>Long-run adjustment</h3>
+<p>From a recessionary gap, wages fall and SRAS shifts right until output is back at potential. From an inflationary gap, wages rise and SRAS shifts left. Either way the long run ends at potential output; only the price level differs.</p>
+</div></div>`,
+F:`<div class="cols"><div>
+<h3>Money</h3>
+<ul><li>Three functions: <b>medium of exchange</b> (buy things), <b>unit of account</b> (compare prices), <b>store of value</b> (save for later).</li>
+<li><b>M1</b> = currency + checkable deposits (since 2020 also savings deposits). <b>M2</b> = M1 + small CDs and money-market funds. Credit cards are not money; they're loans.</li>
+<li>The dollar is <b>fiat money</b>: valuable because the government says so and people accept it.</li>
+<li><b>Stock</b> = ownership share. <b>Bond</b> = a loan to a firm or government that pays interest.</li>
+<li><b>Present value</b> = future amount ÷ (1 + r)ⁿ. $1,100 a year from now at 10% is worth $1,000 today. Future value = today × (1 + r)ⁿ.</li></ul>
+<h3>Banks and the money multiplier</h3>
+<ul><li>Balance sheet: <b>assets</b> = reserves, loans, securities; <b>liabilities</b> = deposits.</li>
+<li>Required reserves = reserve ratio × deposits. Excess reserves = total reserves − required. <b>One bank can lend only its excess reserves.</b></li>
+<li><b>Money multiplier</b> = 1 ÷ reserve ratio. The banking system can create excess reserves × multiplier.</li>
+<li><b>Three cases at a 10% ratio:</b><br>
+1. You deposit $1,000 cash: excess reserves $900 → new money $9,000. (Your deposit itself doesn't change M1.)<br>
+2. Fed buys $1,000 of bonds from a bank: excess reserves $1,000 → $10,000.<br>
+3. Fed buys $1,000 from a person who deposits it: $1,000 deposit + $900 × 10 = $10,000 total.</li>
+<li>Real-world multiplier is smaller because people hold cash and banks keep extra reserves.</li></ul>
+</div><div>
+<h3>The Fed</h3>
+<ul><li><b>Structure:</b> a 7-member Board of Governors in Washington (14-year terms) and 12 regional Federal Reserve Banks. The <b>FOMC</b> (the 7 governors, the New York Fed president, and 4 rotating regional presidents) sets monetary policy.</li>
+<li><b>Dual mandate:</b> maximum employment and stable prices. The Fed is independent: Congress and the President don't approve its decisions. It also supervises banks and acts as the banks' bank and the government's bank.</li>
+<li><b>Open market operations</b> (buy/sell government bonds) are the classic main tool. Buy = more money; sell = less.</li>
+<li><b>Discount rate:</b> what the Fed charges banks. <b>Federal funds rate:</b> what banks charge each other overnight (the Fed's target).</li>
+<li>Real world now: the reserve requirement has been 0% since March 2020 and the Fed steers rates mostly with <b>interest on reserve balances</b>. Exam questions still use reserve ratios for multiplier math, so learn both.</li></ul>
+<h3>Money market (sets the nominal rate)</h3>
+<svg class="fig" viewBox="0 0 340 210" role="img" aria-label="Money market: vertical money supply, downward sloping money demand, intersection sets the nominal interest rate">
+<line x1="40" y1="12" x2="40" y2="180" stroke="currentColor" stroke-width="2"/><line x1="40" y1="180" x2="330" y2="180" stroke="currentColor" stroke-width="2"/>
+<line x1="180" y1="20" x2="180" y2="180" stroke="var(--red)" stroke-width="3"/>
+<path d="M70 30 Q150 140 310 160" fill="none" stroke="currentColor" stroke-width="3"/>
+<line x1="40" y1="112" x2="180" y2="112" stroke="currentColor" stroke-dasharray="4 4"/>
+<text x="186" y="30">MS</text><text x="285" y="148">MD</text><text x="4" y="22">i</text><text x="12" y="116">i*</text><text x="200" y="200">Quantity of money</text>
+</svg>
+<ul><li>MS is vertical (the Fed sets it). MS right → interest rate falls.</li>
+<li>MD shifts right when nominal GDP or the price level rises → interest rate rises.</li>
+<li><b>Bond prices and interest rates move opposite.</b></li></ul>
+<h3>Loanable funds (sets the real rate)</h3>
+<ul><li>Supply = saving; demand = borrowing for investment.</li>
+<li>Government deficits raise demand for funds → real rate ↑ → private investment ↓ (crowding out).</li>
+<li>More saving → supply right → real rate ↓ → more investment and growth.</li>
+<li><b>Real rate</b> = nominal − expected inflation. <b>MV = PY</b>: if V and Y are fixed, doubling M doubles P.</li></ul>
+</div></div>`,
+M:`<div class="cols"><div>
+<h3>GDP</h3>
+<ul><li><b>Market value of all final goods and services produced within a country in a year.</b></li>
+<li><b>GDP = C + I + G + (X − M).</b> Consumption is the biggest piece, about two-thirds of U.S. GDP.</li>
+<li><b>Counted:</b> new goods and services, new houses (investment), business equipment, unsold inventory, government purchases, exports.</li>
+<li><b>Not counted:</b> used goods, stocks and bonds, transfer payments (Social Security, unemployment benefits), intermediate goods, unpaid housework, the underground economy.</li>
+<li>GDP is about <b>where</b> production happens: a Toyota plant in Kentucky counts in U.S. GDP.</li>
+<li>Best measure of living standards: <b>real GDP per capita</b>.</li>
+<li>Business cycle: expansion → peak → contraction (recession) → trough.</li>
+<li><b>Circular flow:</b> households sell land, labor and capital to firms in the factor market and buy goods in the product market. Spending on one side equals income on the other, which is why GDP can be measured either way.</li></ul>
+</div><div>
+<h3>Prices</h3>
+<ul><li><b>Nominal GDP</b> uses current prices; <b>real GDP</b> uses base-year prices.</li>
+<li>GDP deflator = nominal ÷ real × 100. CPI = basket now ÷ base-year basket × 100. The base year is always 100.</li>
+<li>Inflation rate = (new − old) ÷ old × 100.</li>
+<li>The CPI <b>overstates</b> the cost of living: substitution bias, quality improvements, new products. The CPI is a fixed consumer basket; the GDP deflator covers everything produced domestically.</li>
+<li><b>Costs of inflation:</b> menu costs (reprinting prices), shoe-leather costs (extra trips to avoid holding cash), uncertainty, and redistribution from lenders to borrowers when it's unexpected.</li>
+<li><b>Demand-pull</b> (AD right) vs. <b>cost-push</b> (SRAS left) inflation is listed here on the official outline too.</li></ul>
+<h3>Unemployment</h3>
+<ul><li><b>Labor force</b> = employed + unemployed (people 16+ who are working or actively looking).</li>
+<li><b>Unemployment rate</b> = unemployed ÷ labor force × 100.</li>
+<li><b>Participation rate</b> = labor force ÷ adult population × 100.</li>
+<li><b>Discouraged workers</b> stopped looking, so they're not counted as unemployed. That makes the rate understate the problem. Part-time workers count as employed.</li></ul>
+</div></div>`,
+N:`<div class="cols"><div>
+<h3>Aggregate demand</h3>
+<ul><li>Slopes down because of the <b>wealth effect</b>, the <b>interest rate effect</b>, and the <b>foreign trade effect</b>.</li>
+<li><b>Shifts</b> with C, I, G or net exports: consumer confidence, taxes, government spending, interest rates, the money supply, foreign incomes, exchange rates.</li>
+<li>A change in the price level is a <b>movement along</b> AD, not a shift.</li></ul>
+<h3>Aggregate supply</h3>
+<ul><li><b>SRAS</b> slopes up. It shifts left when input costs rise (wages, oil, raw materials), business taxes or regulation rise, or a supply shock hits. It shifts right with cheaper inputs and better technology.</li>
+<li><b>LRAS</b> is vertical at potential (full-employment) output.</li>
+<li>Keynesian AS: flat in a deep recession (more output, no inflation), vertical at full capacity.</li></ul>
+<svg class="fig" viewBox="0 0 340 210" role="img" aria-label="AD/AS graph with vertical LRAS at potential output, upward SRAS and downward AD meeting at equilibrium">
+<line x1="40" y1="12" x2="40" y2="180" stroke="currentColor" stroke-width="2"/><line x1="40" y1="180" x2="330" y2="180" stroke="currentColor" stroke-width="2"/>
+<line x1="185" y1="20" x2="185" y2="180" stroke="currentColor" stroke-width="3"/>
+<line x1="80" y1="160" x2="300" y2="40" stroke="var(--red)" stroke-width="3"/>
+<line x1="80" y1="40" x2="300" y2="160" stroke="currentColor" stroke-width="3"/>
+<text x="190" y="28">LRAS</text><text x="296" y="34">SRAS</text><text x="296" y="152">AD</text>
+<text x="4" y="22">PL</text><text x="170" y="200">Yf</text><text x="230" y="200">Real GDP</text>
+</svg>
+</div><div>
+<h3>Short-run outcomes</h3>
+<ul><li><b>AD right:</b> price level ↑, real GDP ↑, unemployment ↓.</li>
+<li><b>AD left:</b> price level ↓, real GDP ↓, unemployment ↑.</li>
+<li><b>SRAS left:</b> price level ↑, real GDP ↓ (stagflation).</li>
+<li><b>SRAS right:</b> price level ↓, real GDP ↑.</li>
+<li><b>Recessionary gap:</b> output below potential, unemployment above the natural rate. <b>Inflationary gap:</b> output above potential.</li></ul>
+<h3>Multipliers</h3>
+<ul><li>MPC + MPS = 1. MPC = change in consumption ÷ change in disposable income.</li>
+<li><b>Spending multiplier = 1 ÷ MPS.</b> MPC 0.75 → 4, so +$100B in G → +$400B GDP.</li>
+<li><b>Tax multiplier = −MPC ÷ MPS.</b> Always one less than the spending multiplier (MPC 0.75 → 3). A tax cut is weaker than the same spending increase because part of it is saved.</li>
+<li><b>Balanced budget multiplier = 1.</b></li>
+<li><b>Closing a gap:</b> needed ΔG = gap ÷ spending multiplier; needed tax cut = gap ÷ tax multiplier. A $400B gap at MPC 0.75 needs +$100B in G or a $133B tax cut.</li>
+<li><b>Paradox of thrift:</b> if everyone saves more in a recession, AD and income fall, so total saving may not rise.</li></ul>
+</div></div>`,
+O:`<div class="cols"><div>
+<h3>Balance of payments</h3>
+<ul><li><b>Current account:</b> trade in goods and services, investment income, transfers. Buying Korean TVs goes here.</li>
+<li><b>Financial (capital) account:</b> buying or selling assets: stocks, bonds, factories, real estate.</li>
+<li>They must balance: a <b>current account deficit = financial account surplus</b>. The U.S. pays for its trade deficit with foreign investment flowing in.</li></ul>
+<h3>Balance of payments traps</h3>
+<ul><li>Foreign tourists spending in the U.S. = U.S. <b>service export</b> (current account).</li>
+<li>Foreigners <b>buying</b> U.S. bonds = financial account inflow. The <b>interest</b> later paid on them = current account (investment income).</li>
+<li>Trade deficit (imports > exports) is not the budget deficit (spending > taxes).</li></ul>
+<h3>Capital flows</h3>
+<ul><li>Financial capital flows <b>toward the higher real interest rate</b>. That raises the supply of loanable funds there (its rate falls) and lowers it in the other country (its rate rises).</li>
+<li><b>Fixed exchange rates:</b> to stop its currency from falling, a central bank buys its own currency with foreign reserves (or raises interest rates).</li></ul>
+</div><div>
+<h3>Exchange rates</h3>
+<ul><li>If $1 = 100 yen becomes $1 = 120 yen, the dollar <b>appreciated</b> (buys more yen).</li>
+<li><b>Stronger dollar:</b> U.S. exports cost more abroad, imports are cheaper → net exports ↓. Hurts U.S. exporters; helps U.S. tourists abroad.</li>
+<li><b>Weaker dollar:</b> net exports ↑. Hurts U.S. tourists and importers.</li>
+<li><b>Demand for dollars rises</b> when foreigners want U.S. goods or assets: higher U.S. interest rates, higher foreign incomes, lower U.S. inflation, changing tastes.</li>
+<li>Americans buying foreign goods <b>supply dollars</b> → dollar depreciates.</li></ul>
+<h3>Policy in an open economy</h3>
+<ul><li><b>Easy money:</b> rates ↓ → capital flows out → dollar ↓ → net exports ↑. Reinforces the stimulus.</li>
+<li><b>Deficit spending:</b> rates ↑ → capital flows in → dollar ↑ → net exports ↓. Partly offsets the stimulus.</li></ul>
+</div></div>`,
+B:`<div class="cols"><div>
+<h3>Scarcity and choices</h3>
+<ul><li><b>Scarcity:</b> unlimited wants, limited resources. Every society has to decide what, how, and for whom to produce.</li>
+<li><b>Opportunity cost:</b> the value of the next best alternative you give up.</li>
+<li><b>Factors of production:</b> land, labor, capital (tools and machines, not money), entrepreneurship.</li>
+</ul>
+<h3>Production possibilities curve</h3>
+<ul><li>On the curve = efficient. Inside = unemployment or waste. Outside = unattainable for now.</li>
+<li>Bowed out = increasing opportunity cost. Straight line = constant cost.</li>
+<li>Shifts out with more resources or better technology. Reducing unemployment moves you <b>to</b> the curve; it doesn't shift it.</li></ul>
+</div><div>
+<h3>Comparative advantage, step by step</h3>
+<p>Country A can make 10 wheat or 20 cloth; B can make 6 wheat or 6 cloth.</p>
+<ul><li>Cost of 1 wheat: A gives up 20 ÷ 10 = 2 cloth; B gives up 6 ÷ 6 = 1 cloth. <b>B has the comparative advantage in wheat.</b></li>
+<li>Cost of 1 cloth: A gives up 0.5 wheat; B gives up 1 wheat. <b>A has the comparative advantage in cloth.</b></li>
+<li>A has the <b>absolute advantage</b> in both (makes more of each), but both still gain from trade.</li>
+<li>Terms that help both lie <b>between</b> the two costs: 1 wheat for 1 to 2 cloth.</li>
+<li>Output table ("can make X"): cost of a good = other good ÷ this good. If the table gives hours or inputs per unit, flip it.</li></ul>
+<h3>Supply and demand</h3>
+<ul><li>A change in the good's own price moves you along the curve. Income, tastes, related prices, expectations and the number of buyers shift demand.</li>
+<li>Price <b>ceiling</b> below equilibrium → shortage. Price <b>floor</b> above → surplus.</li>
+<li>When both curves shift, one of price or quantity is indeterminate. If buyers and sellers both expect higher prices later, demand rises and supply falls today, so price rises and quantity is indeterminate.</li>
+<li><b>Tariff:</b> a tax on imports. <b>Quota:</b> a limit on the quantity imported. Both raise the domestic price, help domestic producers, and hurt consumers and the overall economy.</li></ul>
+</div></div>`,
+G:`<div class="cols"><div>
+<h3>What drives growth</h3>
+<ul><li>Long-run growth = <b>potential output rising</b>: LRAS shifts right, PPC shifts out.</li>
+<li>Main driver of living standards: <b>labor productivity</b> (real output per worker or per hour).</li>
+<li>Productivity rises with <b>physical capital</b> (machines), <b>human capital</b> (education, skills), <b>technology</b>, and natural resources.</li>
+<li>Building more capital goods today means a bigger outward PPC shift later.</li>
+<li><b>Catch-up effect:</b> poorer countries can grow faster because each new unit of capital adds more where capital is scarce.</li></ul>
+</div><div>
+<h3>Growth policies</h3>
+<ul><li>Fund education and training, infrastructure, and research.</li>
+<li>Encourage saving and investment: more saving → lower real interest rates → more capital.</li>
+<li>Protect property rights and the rule of law; allow free trade.</li></ul>
+<h3>Rule of 70</h3>
+<ul><li>Years to double = 70 ÷ growth rate. 2% → 35 years; 7% → 10 years.</li>
+<li>Works backward too: doubling in 14 years means about 5% growth.</li></ul>
+</div></div>`
+};
+
+const VOICES = [
+  ["Graphs","AD/AS shifts come up constantly","Almost every first-hand account that names content stresses reading and shifting AD/AS. One poster sketched every graph on scratch paper before reading the choices. A prep-site author who took it (page checked July 2026) says it asks you to \"shift an aggregate-demand curve under a specific scenario and to compute the money multiplier.\""],
+  ["Multiplier","Know the money multiplier cold","The most repeated warning in forum threads, especially to people who studied only from flashcards."],
+  ["Math","Light, and scenario-based","One older taker counted fewer than 10 math-heavy questions out of about 80; another guessed 30 to 35%. Several said questions felt \"more situational than direct\": a scenario, then what happens."],
+  ["Hours","Short prep can pass","Reported passes came after about 15 hours to a week of study, with scores from 56 to 76. Others failed by 1 or 2 points after weeks. I found no verified report of a 1-to-3-day cram from zero, so build a margin: aim for 70% on practice."],
+  ["Practice","Peterson's runs hard","For over a decade forum posters said Peterson's practice tests are as hard as or harder than the real exam, and treated 55 to 60% on them as ready. One 2013 taker scored 80% on practice and got a 67."],
+  ["Score","50 is not 50%","College Board doesn't publish how many correct answers a 50 takes. One older poster's working estimate was about 60% correct. The last published pass rate was 72% (2017 data)."],
+  ["Odd ones","Don't panic on a weird question","Some questions are unscored pretest items and you can't tell which. Guess and move on."],
+  ["Ignore","Bad numbers online","Some 2026 prep sites say 50 or 120 questions, or quote the old weights. The live College Board page says about 80 questions with the weights at the top of this page."]
+];
+const RESOURCES = [
+  ["Free","College Board official sample questions","https://clep.collegeboard.org/prepare-for-an-exam/practice-questions-study-guides/sample-questions-principles-macroeconomics","12 questions written by the exam's makers, answer key included (1-C, 2-B, 3-B, 4-D, 5-A, 6-C, 7-B, 8-C, 9-C, 10-E, 11-B, 12-D). Do these first, cold."],
+  ["$10","Official Principles of Macroeconomics Examination Guide","https://clep.collegeboard.org/clep-exams/principles-macroeconomics","PDF from College Board, bought from the exam page. The best source of more official-style questions if you get a second study day."],
+  ["Free","Khan Academy AP/College Macroeconomics","https://www.khanacademy.org/economics-finance-domain/ap-macroeconomics","Listed by College Board. Use it to fix one weak topic (Phillips curve, money market, foreign exchange), not to watch everything. Play at 1.5x."],
+  ["Free","ACDC Econ (Jacob Clifford)","https://www.acdcecon.com/","Fast, graph-heavy macro unit reviews on YouTube. Good for seeing AD/AS and money-market shifts drawn out. The review packet costs extra; you don't need it."],
+  ["Free","InstantCert free practice test","https://www.instantcert.com/clep/practice-tests/principles-of-macroeconomics/","20 questions, 13 of them graph-based. A good check of graph reading."],
+  ["Free","Free-CLEP-Prep Macroeconomics","https://www.free-clep-prep.com/clep-macroeconomics.html","Free practice tests and flashcards. Its exam description is wrong about the question count; the questions are still useful."],
+  ["Varies","Peterson's CLEP Macro practice tests","https://testprep.petersons.com/clep-principles-of-macroeconomics","Reputed to be at least as hard as the real thing. Some libraries and the military (DANTES) offer free access; check yours."],
+  ["Free","Modern States course","https://modernstates.org/course/principles-of-macroeconomics/","Too long for a 2-day cram. Passing its final (75%+) unlocks a free exam voucher, so it's useful only if you haven't paid yet or need a retake."],
+  ["Free","OpenStax Principles of Macroeconomics 3e","https://openstax.org/details/books/principles-macroeconomics-3e","Free textbook College Board recommends. Use it as a reference to look up one confusing idea."]
+];
+const SOURCES = 'Sources: <a href="https://clep.collegeboard.org/clep-exams/principles-macroeconomics">College Board CLEP Principles of Macroeconomics exam page</a> (outline, weights, timing, fee, ACE score; checked Dec 19, 2026) · <a href="https://clep.collegeboard.org/test-day/calculators">CLEP calculators</a> · <a href="https://clep.collegeboard.org/prepare-for-an-exam/practice-questions-study-guides/sample-questions-principles-macroeconomics">Official sample questions</a> · <a href="https://clep.collegeboard.org/scores">CLEP scores</a> · <a href="https://clep.collegeboard.org/help-center/there-waiting-period-retaking-clep-exam">Retake waiting period</a> · <a href="https://www.federalreserve.gov/monetarypolicy/reservereq.htm">Federal Reserve: reserve requirements</a> · <a href="https://flyingprep.com/guides/clep-social-sciences-and-history-economics-and-political-science">FlyingPrep</a> · <a href="https://talk.collegeconfidential.com/t/economics-cleps/1406137">College Confidential (2013)</a> · <a href="https://www.degreeforum.net/mybb/Thread-CLEP-Macroeconomics">DegreeForum threads</a> · <a href="https://scholarships360.org/college-admissions/easiest-clep-exams/">Scholarships360 pass rates</a>. Practice questions are original, written in CLEP style; several are modeled on College Board\'s official samples.';
+
+/* ---------------- RENDER STATIC ---------------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = k => SEC[k].w[0] + "–" + SEC[k].w[1] + "%";
+
+$("facts").innerHTML = FACTS.map(f => `<div><b>${f[0]}</b><span>${f[1]}</span></div>`).join("");
+$("weights").innerHTML = ORDER.map((k, i) => `<div class="row${i < 3 ? " hot" : ""}"><div class="num">${pct(k)}</div><div><h3>${SEC[k].name}${i < 3 ? '<span class="tag">Start here</span>' : ""}</h3><div class="muted small">${BLURB[k]}</div><div class="bar"><i style="width:${SEC[k].w[1] / 25 * 100}%"></i></div></div></div>`).join("");
+const steps = a => a.map(s => `<div class="step"><div class="num">${s[0]}</div><div><b>${s[1]}</b><p>${s[2]}</p></div></div>`).join("");
+$("today").innerHTML = steps(TODAY);
+$("tomorrow").innerHTML = steps(TOMORROW);
+$("examday").innerHTML = steps(EXAMDAY);
+$("formulas").innerHTML = FORMULAS.map(f => `<div class="f"><div><b>${f[0]}</b><br><code>${f[1]}</code></div><div class="muted">${f[2]}</div></div>`).join("");
+$("chains").innerHTML = CHAINS.map(c => `<div class="chain"><b>${c[0]}</b>${c[1]}</div>`).join("");
+$("graphs").innerHTML = GRAPHS.map(g => `<li>${g}</li>`).join("");
+$("traps1").innerHTML = TRAPS1.map(t => `<li>${t}</li>`).join("");
+$("traps2").innerHTML = TRAPS2.map(t => `<li>${t}</li>`).join("");
+$("lessonlist").innerHTML = ORDER.map(k => `<div class="lesson" id="l-${k}"><div><div class="num">${pct(k)}</div><div class="small muted">${SEC[k].short}</div></div><div><h3 style="font-size:24px;margin-top:0">${SEC[k].name}</h3>${LESSONS[k]}</div></div>`).join("");
+$("voicelist").innerHTML = VOICES.map(v => `<div class="res"><div class="num">${v[0]}</div><div><b>${v[1]}</b><p>${v[2]}</p></div></div>`).join("");
+$("reslist").innerHTML = RESOURCES.map(r => `<div class="res"><div class="num">${r[0]}</div><div><b><a href="${r[2]}">${r[1]}</a></b><p>${r[3]}</p></div></div>`).join("");
+$("sources").innerHTML = SOURCES;
+
+/* ---------------- QUIZ ---------------- */
+const L = "ABCDE";
+const KEY = "clepmacro.stats.v1";
+let stats = {};
+try { stats = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { stats = {}; }
+const saveStats = () => { try { localStorage.setItem(KEY, JSON.stringify(stats)); } catch (e) {} };
+
+let st = null; // session state
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const perm = () => shuffle([0, 1, 2, 3, 4]);
+
+function pool() {
+  const kind = $("kind").value;
+  return BANK.map((q, i) => i).filter(i => st.secs.includes(BANK[i].s) && (kind === "all" || BANK[i].k === kind));
+}
+function newPractice(missedOnly) {
+  let ids = pool();
+  if (missedOnly) ids = BANK.map((q, i) => i).filter(i => stats[i] && stats[i].last === 0);
+  st.mode = missedOnly ? "missed" : "practice";
+  st.order = shuffle(ids); st.perms = st.order.map(perm); st.ans = {}; st.pos = 0; st.end = 0; st.done = false;
+}
+function newMock() {
+  const total = 40, mids = ORDER.map(k => (SEC[k].w[0] + SEC[k].w[1]) / 2), sum = mids.reduce((a, b) => a + b, 0);
+  let counts = mids.map(m => Math.round(m / sum * total));
+  let diff = total - counts.reduce((a, b) => a + b, 0); counts[0] += diff;
+  let ids = [];
+  ORDER.forEach((k, j) => { ids = ids.concat(shuffle(BANK.map((q, i) => i).filter(i => BANK[i].s === k)).slice(0, counts[j])); });
+  st.mode = "mock"; st.order = shuffle(ids); st.perms = st.order.map(perm); st.ans = {}; st.pos = 0; st.done = false;
+  st.end = Date.now() + 45 * 60 * 1000;
+}
+function setMode(m) {
+  ["bPractice", "bMock", "bMissed"].forEach(b => $(b).classList.remove("on"));
+  $({ practice: "bPractice", mock: "bMock", missed: "bMissed" }[m]).classList.add("on");
+}
+function record(i, ok) {
+  const s = stats[i] || { n: 0, c: 0, last: 0 };
+  s.n++; if (ok) s.c++; s.last = ok ? 1 : 0; stats[i] = s; saveStats();
+}
+function chips() {
+  $("secchips").innerHTML = `<button class="chip${st.secs.length === ORDER.length ? " on" : ""}" data-s="all">All sections</button>` +
+    ORDER.map(k => `<button class="chip${st.secs.includes(k) && st.secs.length !== ORDER.length ? " on" : ""}" data-s="${k}">${SEC[k].short} (${BANK.filter(q => q.s === k).length})</button>`).join("");
+}
+function render() {
+  setMode(st.mode); chips();
+  $("nMissed").textContent = BANK.filter((q, i) => stats[i] && stats[i].last === 0).length;
+  $("results").classList.remove("show");
+  const n = st.order.length;
+  const mock = st.mode === "mock";
+  $("bFinish").style.display = mock && !st.done ? "" : "none";
+  $("bBack").style.display = mock && !st.done ? "" : "none";
+  $("bNext").style.display = st.done ? "none" : "";
+  if (!n) {
+    $("qpos").textContent = ""; $("qsec").textContent = "";
+    $("qtext").textContent = st.mode === "missed" ? "No missed questions right now. Nice work. Switch back to Practice." : "No questions match these filters.";
+    $("opts").innerHTML = ""; $("fb").className = ""; $("bNext").disabled = true; renderScore(); return;
+  }
+  if (st.done) { showResults(); renderScore(); return; }
+  const id = st.order[st.pos], q = BANK[id], p = st.perms[st.pos], chosen = st.ans[st.pos];
+  $("qpos").textContent = (mock ? "Mock exam · " : st.mode === "missed" ? "Missed review · " : "") + "Question " + (st.pos + 1) + " of " + n;
+  $("qsec").textContent = SEC[q.s].short + " · " + { calc: "Math", graph: "Graphs and shifts", concept: "Concept" }[q.k];
+  $("qtext").textContent = q.q;
+  const answered = chosen !== undefined && !mock;
+  $("opts").innerHTML = p.map((oi, j) => {
+    let c = "";
+    if (answered) { if (oi === q.a) c = "right"; else if (oi === chosen) c = "wrong"; }
+    else if (mock && chosen === oi) c = "pick";
+    return `<button data-o="${oi}" class="${c}" ${answered ? "disabled" : ""}><b>${L[j]}</b><span>${esc(q.o[oi])}</span></button>`;
+  }).join("");
+  const fb = $("fb");
+  if (answered) {
+    const ok = chosen === q.a, letter = L[p.indexOf(q.a)];
+    fb.className = "show " + (ok ? "ok" : "no");
+    fb.innerHTML = `<b>${ok ? "Correct." : "Not quite. The answer is " + letter + "."}</b> ${esc(q.e)}`;
+  } else fb.className = "";
+  $("bNext").disabled = mock ? st.pos >= n - 1 : !answered;
+  $("bNext").textContent = !mock && st.pos >= n - 1 && answered ? "Start over" : "Next";
+  $("bNext").disabled = mock ? st.pos >= n - 1 : !answered;
+  $("bBack").disabled = st.pos === 0;
+  renderScore();
+}
+function renderScore() {
+  $("srows").innerHTML = ORDER.map(k => {
+    let n = 0, c = 0;
+    BANK.forEach((q, i) => { if (q.s === k && stats[i]) { n++; c += stats[i].last; } });
+    const p = n ? Math.round(c / n * 100) : 0;
+    return `<div class="srow"><span>${SEC[k].short}</span><div class="bar"><i style="width:${p}%"></i></div><span>${n ? p + "% of " + n : "not started"}</span></div>`;
+  }).join("");
+}
+function answer(oi) {
+  const q = BANK[st.order[st.pos]];
+  if (st.mode === "mock") { st.ans[st.pos] = oi; render(); return; }
+  if (st.ans[st.pos] !== undefined) return;
+  st.ans[st.pos] = oi; record(st.order[st.pos], oi === q.a); render();
+}
+function next() {
+  if (st.mode !== "mock" && st.pos >= st.order.length - 1) { st.mode === "missed" ? newPractice(true) : newPractice(false); render(); return; }
+  if (st.pos < st.order.length - 1) { st.pos++; render(); }
+}
+function finish() {
+  st.order.forEach((id, j) => { const a = st.ans[j]; record(id, a === BANK[id].a); });
+  st.done = true; render();
+}
+function showResults() {
+  const n = st.order.length; let c = 0; const by = {};
+  st.order.forEach((id, j) => { const q = BANK[id], ok = st.ans[j] === q.a; if (ok) c++; by[q.s] = by[q.s] || [0, 0]; by[q.s][0]++; if (ok) by[q.s][1]++; });
+  const p = Math.round(c / n * 100);
+  $("qpos").textContent = "Mock exam finished"; $("qsec").textContent = "";
+  $("qtext").textContent = `You got ${c} of ${n} (${p}%). ${p >= 70 ? "That's a comfortable margin. Keep it there." : p >= 60 ? "Borderline. Drill your weakest section below, then take another mock." : "Not there yet. Go back to the lessons for your weakest two sections, drill them, then retry."}`;
+  $("opts").innerHTML = ""; $("fb").className = ""; $("bNext").disabled = true; $("timer").textContent = "";
+  const miss = st.order.map((id, j) => [id, st.ans[j]]).filter(x => x[1] !== BANK[x[0]].a);
+  $("results").innerHTML = `<h3>By section</h3>` + ORDER.filter(k => by[k]).map(k => `<div class="srow"><span>${SEC[k].short}</span><div class="bar"><i style="width:${Math.round(by[k][1] / by[k][0] * 100)}%"></i></div><span>${by[k][1]} of ${by[k][0]}</span></div>`).join("") +
+    `<h3>Review your misses (${miss.length})</h3>` + miss.map(x => { const q = BANK[x[0]]; return `<div class="miss"><b>${esc(q.q)}</b><br>Your answer: ${x[1] === undefined ? "blank" : esc(q.o[x[1]])}<br><span style="color:var(--ok)">Correct: ${esc(q.o[q.a])}</span><br><span class="muted">${esc(q.e)}</span></div>`; }).join("");
+  $("results").classList.add("show");
+}
+function tick() {
+  if (!st || st.mode !== "mock" || st.done) { $("timer").textContent = ""; return; }
+  const left = Math.max(0, st.end - Date.now()), m = Math.floor(left / 60000), s = Math.floor(left % 60000 / 1000);
+  $("timer").textContent = m + ":" + String(s).padStart(2, "0");
+  if (!left) finish();
+}
+
+$("secchips").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const s = b.dataset.s;
+  if (s === "all") st.secs = ORDER.slice();
+  else if (st.secs.length === ORDER.length) st.secs = [s];
+  else { st.secs = st.secs.includes(s) ? st.secs.filter(x => x !== s) : st.secs.concat(s); if (!st.secs.length) st.secs = ORDER.slice(); }
+  newPractice(false); render();
+});
+$("kind").addEventListener("change", () => { st.kind = $("kind").value; newPractice(false); render(); });
+$("opts").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) answer(+b.dataset.o); });
+$("bNext").addEventListener("click", next);
+$("bBack").addEventListener("click", () => { if (st.pos > 0) { st.pos--; render(); } });
+$("bFinish").addEventListener("click", finish);
+$("bPractice").addEventListener("click", () => { newPractice(false); render(); });
+$("bMissed").addEventListener("click", () => { newPractice(true); render(); });
+$("bMock").addEventListener("click", () => { st.secs = ORDER.slice(); newMock(); render(); tick(); $("quiz").scrollIntoView({ block: "start" }); });
+$("bReset").addEventListener("click", () => { stats = {}; saveStats(); render(); });
+document.addEventListener("keydown", e => {
+  if (!st || e.target.closest("select") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const r = $("quiz").getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+  const k = e.key.toUpperCase(); let j = "12345".indexOf(k); if (j < 0) j = L.indexOf(k);
+  if (j >= 0 && k.length === 1 && st.order.length && !st.done) { const p = st.perms[st.pos]; if (p && p[j] !== undefined) answer(p[j]); }
+  else if (e.key === "Enter" && !$("bNext").disabled) { e.preventDefault(); next(); }
+});
+addEventListener("claude:export", e => e.detail.setRows("#quiz", BANK.map(q => ({
+  Section: SEC[q.s].name, Question: q.q, Choices: q.o.map((x, i) => L[i] + ") " + x).join("  "), Answer: L[q.a] + ") " + q.o[q.a], Explanation: q.e
+}))));
+
+function start(d) {
+  st = d && d.order ? d : { secs: ORDER.slice(), kind: "all" };
+  if (!st.secs) st.secs = ORDER.slice();
+  $("kind").value = st.kind || "all";
+  if (!st.order) newPractice(false);
+  render();
+  const t = setInterval(tick, 1000);
+}
+window.claude?.hot?.snapshot?.(() => st);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
