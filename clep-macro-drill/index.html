@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLEP Macro drill</title>
+<meta name="claude:search" content="An endless, adaptive practice drill for the CLEP Principles of Macroeconomics exam. Answer five-choice questions one at a time, then see the correct answer, a short explanation and how it ties to the exam. Progress bars show each section's exam weight beside all-time and last-15 accuracy, a log keeps every answer, and the drill asks more about the concepts you miss most. Black-and-white timetable look with red accents.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--red:light-dark(#e4002b,#ff4d6a);--grey:light-dark(#666,#a3a3a3);--panel:light-dark(#f2f2f2,#1a1a1a);--rule:light-dark(#d6d6d6,#2c2c2c);--ok:light-dark(#0a7a3d,#4cd38a);--soft:light-dark(#b9b9b9,#4a4a4a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,46px)}
+h2{font-size:22px;margin:0 0 10px}
+p{margin:.5em 0;max-width:70ch}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.top{border-top:14px solid var(--ink);padding-bottom:0}
+.wrap{max-width:1240px;margin:0 auto}
+.hd{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+.lede{font-size:clamp(17px,2vw,20px);margin:.4em 0 1em}
+.small{font-size:14px}.muted{color:var(--grey)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));border-top:2px solid var(--ink);border-bottom:2px solid var(--ink)}
+.facts div{padding:10px 14px 10px 0;border-right:1px solid var(--rule)}
+.facts div:last-child{border-right:0}
+.facts b{display:block;font-stretch:112%;font-size:clamp(26px,3.4vw,36px);line-height:1.05}
+.facts span{font-size:14px;color:var(--grey)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px 44px;align-items:start}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+#card{background:var(--panel);padding:clamp(16px,3vw,30px);scroll-margin-top:12px}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{font:inherit;font-size:16px;min-height:44px;padding:8px 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;border-radius:0}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button.on{background:var(--ink);color:var(--bg)}
+button.go{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+#qmeta{font-size:14px;color:var(--grey);margin:18px 0 6px;display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between}
+#qmeta b{color:var(--ink);font-weight:700}
+#qtext{font-size:clamp(18px,2.2vw,21px);font-weight:600;margin:0 0 14px;max-width:none}
+#opts{display:grid;gap:8px}
+#opts button{text-align:left;display:grid;grid-template-columns:2em minmax(0,1fr);align-items:start;font-weight:500;border-width:1px;border-color:var(--rule)}
+#opts button b{font-weight:800}
+#opts button.right{border:2px solid var(--ok);color:var(--ok)}
+#opts button.wrong{border:2px solid var(--red);color:var(--red)}
+#opts button:disabled{opacity:1;cursor:default}
+#opts button.dim{opacity:.55}
+#fb{margin-top:14px;padding:14px 16px;background:var(--bg);border-left:6px solid var(--ink);display:none}
+#fb.show{display:block}#fb.ok{border-color:var(--ok)}#fb.no{border-color:var(--red)}
+#fb .v{font-stretch:112%;font-weight:800;font-size:22px}
+#fb.ok .v{color:var(--ok)}#fb.no .v{color:var(--red)}
+#fb .exam{border-top:1px solid var(--rule);padding-top:8px;margin-top:10px}
+.nextrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:14px}
+#ainote{font-size:14px;color:var(--grey);margin-top:8px;min-height:1.2em}
+.sec{padding:10px 0 12px;border-bottom:1px solid var(--rule)}
+.sech{display:flex;justify-content:space-between;gap:10px;font-size:15px;margin-bottom:4px}
+.sech span{color:var(--grey);font-size:14px}
+.bl{display:grid;grid-template-columns:6.4em minmax(0,1fr) 6.8em;gap:8px;align-items:center;font-size:13px;color:var(--grey);padding:2px 0}
+.bl em{font-style:normal;text-align:right;color:var(--ink)}
+.bar{height:10px;background:var(--panel);position:relative}
+.bar i{display:block;height:100%}
+.bar.w i{background:var(--soft)}.bar.a i{background:var(--ink)}.bar.r i{background:var(--red)}
+.bar.a::after,.bar.r::after{content:"";position:absolute;left:70%;top:-3px;bottom:-3px;border-left:2px dashed var(--grey)}
+.weak{display:grid;grid-template-columns:minmax(0,1fr) 7em;gap:2px 10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.weak .bar{grid-column:1/-1;height:6px}.weak .bar i{background:var(--red)}
+.weak em{font-style:normal;text-align:right;color:var(--grey);font-size:14px}
+#log{border-top:8px solid var(--ink)}
+.loghd{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;font-weight:700;border-bottom:2px solid var(--ink);padding:8px 8px 6px 0;white-space:nowrap}
+td{border-bottom:1px solid var(--rule);padding:8px 8px 8px 0;vertical-align:top}
+td.q{min-width:16em}
+td.ok{color:var(--ok);font-weight:700}td.no{color:var(--red);font-weight:700}
+.reset{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--grey)}.stack td:empty{display:none}td.q{min-width:0}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<div class="hd"><h1>CLEP Macro drill</h1><a class="small" href="https://claude.ai/artifact/2pHbJ7iqg3RYj4C21N4h59">Open the study guide</a></div>
+<p class="lede">Answer, see why, repeat. It never runs out, and it keeps coming back to the concepts you miss.</p>
+<div class="facts" id="stats"></div>
+</div>
+</header>
+
+<main class="band">
+<div class="wrap grid2">
+<section id="card" aria-label="Question">
+<div class="ctrls">
+<select id="focus" aria-label="What to practice">
+<option value="all">Adaptive: whole exam, weighted to weak spots</option>
+<option value="weak">Only my weakest concepts</option>
+<option value="S">Policy only</option>
+<option value="F">Money and banking only</option>
+<option value="N">AD/AS only</option>
+<option value="M">Measurement only</option>
+<option value="B">Basics only</option>
+<option value="O">Open economy only</option>
+<option value="G">Growth only</option>
+</select>
+<button id="bAI" aria-pressed="false" hidden>Mix in new questions from Claude: off</button>
+</div>
+<div id="qmeta"><span id="qsec"></span><span id="qsrc"></span></div>
+<p id="qtext">Loading a question…</p>
+<div id="opts"></div>
+<div id="fb" aria-live="polite"></div>
+<div class="nextrow"><button id="bNext" class="go" disabled>Next question</button><span class="small muted">Keys: 1 to 5 or A to E to answer, Enter for next</span></div>
+<div id="ainote"></div>
+</section>
+
+<aside aria-label="Progress">
+<h2>Progress by section</h2>
+<p class="small muted">Grey: share of the exam. Black: all-time accuracy. Red: your last 15 in that section. The dashed line is 70%, a safe target.</p>
+<div id="prog"></div>
+<h2 style="margin-top:24px">Weakest concepts (asked more often)</h2>
+<div id="weak"></div>
+</aside>
+</div>
+</main>
+
+<section class="band" id="log">
+<div class="wrap">
+<div class="loghd"><h2 style="margin:0">Answer log</h2>
+<div class="ctrls" id="logf"><button data-f="all" class="on">All</button><button data-f="no">Wrong only</button><button data-f="ok">Right only</button></div></div>
+<p class="small muted" id="savenote">Saved in this browser.</p>
+<div class="scroll"><table class="stack" id="logt"><thead><tr><th>#</th><th>When</th><th>Section</th><th>Concept</th><th>Question</th><th>Your answer</th><th>Correct answer</th><th>Result</th></tr></thead><tbody id="logb"></tbody></table></div>
+<p id="logempty" class="muted">No answers yet. Your first one shows up here.</p>
+<div class="reset"><button id="bMore" hidden>Show more</button><button id="bReset">Clear my log</button>
+<span id="confirm" hidden>Clear every logged answer? <button id="bYes" class="go">Yes, clear it</button> <button id="bNo">Cancel</button></span></div>
+</div>
+</section>
+
+<script src="questions.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const L = "ABCDE";
+const SEC = {
+  S: { name: "Inflation, unemployment and stabilization policies", short: "Policy", w: [20, 25] },
+  F: { name: "Financial sector", short: "Money and banking", w: [15, 20] },
+  N: { name: "National income and price determination", short: "AD/AS", w: [15, 20] },
+  M: { name: "Measurement of economic performance", short: "Measurement", w: [12, 16] },
+  B: { name: "Basic economic concepts", short: "Basics", w: [12, 15] },
+  O: { name: "Open economy: international finance", short: "Open economy", w: [5, 10] },
+  G: { name: "Economic growth and productivity", short: "Growth", w: [5, 10] }
+};
+const ORDER = ["S", "F", "N", "M", "B", "O", "G"];
+const CON = {
+  "fiscal": ["Fiscal policy", "Expect 'recession, so which fiscal action?' scenarios. Fiscal policy is Congress and the President (spending, taxes, transfers); a Fed action is never the fiscal answer."],
+  "monetary": ["Monetary policy chain", "The most-tested chain on the exam: Fed action, money supply, interest rate, investment, AD, then output and prices."],
+  "policymix": ["Policy mix", "Policy-mix questions combine fiscal and monetary moves. If they push a variable in opposite directions, the answer is 'indeterminate'."],
+  "phillips": ["Phillips curve", "On the official outline (short run vs. long run, role of expectations) and in an official sample question. AD shifts move you along the SRPC; supply shocks and expectations shift it."],
+  "unemp-types": ["Types of unemployment", "Listed on the outline. Quick sorts: new graduate = frictional, replaced by technology = structural, recession layoff = cyclical."],
+  "inflation": ["Inflation causes and effects", "Demand-pull vs. cost-push and who wins or loses from surprise inflation are both on the outline."],
+  "crowding": ["Crowding out, lags, stabilizers", "The outline lists 'multiplier and crowding-out effects.' Lags and automatic stabilizers explain why fiscal policy is imperfect."],
+  "longrun": ["Long-run adjustment", "Short run vs. long run is the most common trap: in the long run output returns to potential and only the price level changes."],
+  "schools": ["Schools of thought", "Occasional questions on Keynesian, classical, monetarist and supply-side views. Know one sentence for each."],
+  "mm": ["Money multiplier and banks", "Test-takers' most repeated warning: know the money multiplier cold. Check which case it is: a cash deposit or a Fed purchase."],
+  "money-basics": ["Money: functions, M1 and M2", "Quick points: the three functions of money and M1 vs. M2. Credit cards are never money."],
+  "bonds": ["Bonds, stocks, present value", "The outline lists financial assets and the time value of money. Bond prices and interest rates always move in opposite directions."],
+  "fed-tools": ["Fed tools and rates", "The official overview says you must know the Fed's tools. Classic tool: open market operations. Today's main tool: interest on reserves."],
+  "fed-structure": ["Fed structure and goals", "The official overview names the Fed's institutional structure: the Board of Governors, 12 regional banks, the FOMC, and the dual mandate."],
+  "money-market": ["Money market", "One of the graphs the outline names. It sets the nominal interest rate, and money supply is a vertical line."],
+  "loanable": ["Loanable funds and real rates", "One of the graphs the outline names, used in an official sample question. It sets the real interest rate; government deficits crowd out investment."],
+  "qtm": ["Quantity theory of money", "The outline lists the quantity theory: M × V = P × Y."],
+  "gdp-count": ["What counts in GDP", "Easy points if you remember the exclusions: used goods, stocks and bonds, transfer payments, intermediate goods."],
+  "gdp-calc": ["GDP math, real vs. nominal", "Clean-number math by hand: C + I + G + (X − M), and deflator = nominal ÷ real × 100."],
+  "price-index": ["Price indexes and inflation rate", "An official sample question builds a price index from a basket. The inflation rate is a percent change, not index points."],
+  "unemp-rate": ["Unemployment rate", "The denominator is the labor force, not the population. Discouraged workers aren't counted."],
+  "cycle": ["Business cycle and circular flow", "Both are listed on the outline; usually quick definition questions."],
+  "multipliers": ["Spending and tax multipliers", "An official sample question uses MPC 0.75, so the multiplier is 4. Spending multiplier = 1 ÷ MPS; tax multiplier = MPC ÷ MPS."],
+  "ad-shifts": ["What shifts AD", "The official overview stresses the determinants of aggregate demand. A change in the price level moves you along AD; it doesn't shift it."],
+  "as-shifts": ["What shifts AS; LRAS", "An official sample question asks what shifts SRAS right (lower real wages). Input costs shift SRAS; LRAS is vertical at potential output."],
+  "adas-outcomes": ["AD/AS outcomes and gaps", "Test-takers say AD/AS shifts are everywhere. Sketch the graph, shift it, then read off the price level and output."],
+  "scarcity-ppc": ["Opportunity cost and the PPC", "PPC questions: inside the curve = unemployment; an outward shift = more resources or better technology."],
+  "comp-adv": ["Comparative advantage", "An official sample question is a comparative-advantage table. Output table: other good ÷ own good. Input (hours) table: own ÷ other."],
+  "supply-demand": ["Supply and demand shifts", "An official sample question tests a double shift. When both curves move, either price or quantity is indeterminate."],
+  "price-controls": ["Price controls and tariffs", "The outline puts ceilings, floors and tariffs under Basic Concepts, and an official sample question uses a price-floor graph."],
+  "rule70": ["Rule of 70", "Quick math: years to double = 70 ÷ growth rate."],
+  "growth": ["Sources of growth", "An official sample question: spending on human capital raises long-run growth. Growth means LRAS shifts right and the PPC shifts out."],
+  "fx": ["Exchange rates", "An official sample question: a weaker dollar raises U.S. exports. Know who wins and who loses from a stronger dollar."],
+  "bop": ["Balance of payments", "Current account = goods, services, income and transfers. Financial account = buying and selling assets. The two sum to zero."],
+  "capital-flows": ["Capital flows and open-economy policy", "An official sample question uses two loanable-funds graphs: capital flows to the higher interest rate, and that country's currency appreciates."]
+};
+const CSEC = {};
+BANK.forEach(q => { CSEC[q.c] = q.s; });
+
+/* ---------- fresh-number generators (infinite variants) ---------- */
+const R = a => a[Math.floor(Math.random() * a.length)];
+const nf = (n, d = 2) => Number((+n).toFixed(d)).toLocaleString("en-US", { maximumFractionDigits: d });
+const usd = n => (n < 0 ? "−$" : "$") + nf(Math.abs(n));
+const bil = n => usd(n) + " billion";
+const pc = n => nf(n, 1) + "%";
+function mk(right, wrongs, f) {
+  const o = [f(right)];
+  for (const w of wrongs) { if (!isFinite(w)) continue; const s = f(w); if (!o.includes(s)) o.push(s); if (o.length === 5) break; }
+  for (const k of [2, 0.5, 1.5, 3, 0.75, 1.25, 4, 10]) { if (o.length === 5) break; const s = f(right * k); if (!o.includes(s)) o.push(s); }
+  return { o, a: 0 };
+}
+const GOODS = [["wheat", "cloth"], ["cars", "computers"], ["cotton", "corn"], ["chairs", "tables"]];
+const GENS = {
+  "mm": [
+    () => { const rr = R([0.05, 0.1, 0.2, 0.25]), D = R([1000, 2000, 5000, 10000]), m = 1 / rr, ex = D * (1 - rr), r = ex * m;
+      return { q: `The reserve requirement is ${pc(rr * 100)}. A customer deposits ${usd(D)} in cash into a checking account. What is the maximum increase in the money supply that can result from new bank lending?`, ...mk(r, [D * m, ex, D * rr, D], usd),
+        e: `Required reserves = ${pc(rr * 100)} × ${usd(D)} = ${usd(D * rr)}, so excess reserves = ${usd(ex)}. Money multiplier = 1 ÷ ${rr} = ${nf(m)}. New money = ${usd(ex)} × ${nf(m)} = ${usd(r)}. The deposit itself adds nothing: cash just became a checking balance.` }; },
+    () => { const rr = R([0.1, 0.2, 0.25]), B = R([1000, 2000, 5000, 10000]), m = 1 / rr, r = B * m;
+      return { q: `The reserve requirement is ${pc(rr * 100)}. The Fed buys ${usd(B)} of government bonds from a commercial bank. What is the maximum possible increase in the money supply?`, ...mk(r, [B * (1 - rr) * m, B, B * rr, B * (1 - rr)], usd),
+        e: `When the Fed buys from a bank, all ${usd(B)} becomes excess reserves (no deposit was created, so nothing must be held against it). Multiplier = 1 ÷ ${rr} = ${nf(m)}, so ${usd(B)} × ${nf(m)} = ${usd(r)}.` }; },
+    () => { const rr = R([0.1, 0.2, 0.25]), D = R([100000, 200000, 400000]), x = R([5000, 10000, 20000]), req = D * rr, Rv = req + x;
+      return { q: `A bank has ${usd(D)} in checkable deposits and ${usd(Rv)} in reserves. The reserve requirement is ${pc(rr * 100)}. What is the most this single bank can lend?`, ...mk(x, [Rv, req, x / rr, D - Rv], usd),
+        e: `Required reserves = ${pc(rr * 100)} × ${usd(D)} = ${usd(req)}. Excess reserves = ${usd(Rv)} − ${usd(req)} = ${usd(x)}. One bank can lend only its excess reserves. The whole banking system could create ${usd(x / rr)}.` }; }
+  ],
+  "multipliers": [
+    () => { const c = R([0.5, 0.75, 0.8, 0.9]), G = R([10, 20, 40, 50, 100]), m = 1 / (1 - c), r = G * m;
+      return { q: `The marginal propensity to consume is ${c}. Government spending increases by ${bil(G)}. What is the maximum change in real GDP?`, ...mk(r, [G * c * m, G, G * c, G / c], bil),
+        e: `Spending multiplier = 1 ÷ (1 − ${c}) = 1 ÷ ${nf(1 - c)} = ${nf(m)}. ${bil(G)} × ${nf(m)} = ${bil(r)}. Trap: ${bil(G * c * m)} would be the answer for a tax cut of the same size.` }; },
+    () => { const c = R([0.75, 0.8, 0.9]), T = R([10, 20, 40, 50, 100]), tm = c / (1 - c), r = T * tm;
+      return { q: `The MPC is ${c}. The government cuts taxes by ${bil(T)}. What is the maximum increase in real GDP?`, ...mk(r, [T / (1 - c), T, T * c, T * (1 - c)], bil),
+        e: `Tax multiplier = MPC ÷ MPS = ${c} ÷ ${nf(1 - c)} = ${nf(tm)}. ${bil(T)} × ${nf(tm)} = ${bil(r)}. It's smaller than the spending multiplier (${nf(1 / (1 - c))}) because people save part of a tax cut.` }; },
+    () => { const c = R([0.5, 0.75, 0.8, 0.9]), gap = R([200, 400, 600, 800, 1000]), m = 1 / (1 - c), r = gap / m;
+      return { q: `Real GDP is ${bil(gap)} below potential output and the MPC is ${c}. By how much should government spending increase to close this recessionary gap?`, ...mk(r, [gap, gap * m, gap / (c * m), gap * c], bil),
+        e: `Spending multiplier = ${nf(m)}. Needed increase = gap ÷ multiplier = ${bil(gap)} ÷ ${nf(m)} = ${bil(r)}. A tax cut would have to be bigger (${bil(gap / (c * m))}) because the tax multiplier is only ${nf(c * m)}.` }; },
+    () => { const c = R([0.6, 0.75, 0.8, 0.9]), Y = R([1000, 2000, 4000]), C = Y * c, r = 1 / (1 - c);
+      return { q: `When disposable income rises by ${usd(Y)}, consumer spending rises by ${usd(C)}. What is the spending multiplier?`, ...mk(r, [c, 1 - c, 1 / c, c / (1 - c)], x => nf(x)),
+        e: `MPC = ${usd(C)} ÷ ${usd(Y)} = ${c}, so MPS = ${nf(1 - c)}. Spending multiplier = 1 ÷ MPS = ${nf(r)}.` }; }
+  ],
+  "gdp-calc": [
+    () => { const C = R([400, 500, 600, 700]), I = R([100, 150, 200]), G = R([150, 200, 250]), X = R([50, 80, 100]), M = R([60, 90, 120, 150]), T = R([80, 100, 120]), r = C + I + G + X - M;
+      return { q: `Consumption is ${bil(C)}, investment ${bil(I)}, government purchases ${bil(G)}, exports ${bil(X)}, imports ${bil(M)}, and government transfer payments ${bil(T)}. What is GDP?`, ...mk(r, [r + T, C + I + G + X + M, C + I + G, C + I + G - X + M], bil),
+        e: `GDP = C + I + G + (X − M) = ${C} + ${I} + ${G} + (${X} − ${M}) = ${bil(r)}. Transfer payments are left out because nothing is produced in exchange for them.` }; },
+    () => { const Rl = R([800, 1000, 1500, 2000]), D = R([105, 110, 120, 125]), N = Rl * D / 100;
+      return { q: `Nominal GDP is ${bil(N)} and the GDP deflator is ${D}. What is real GDP?`, ...mk(Rl, [N, N * D / 100, N - (D - 100), N * (1 - (D - 100) / 100)], bil),
+        e: `Real GDP = nominal ÷ (deflator ÷ 100) = ${bil(N)} ÷ ${nf(D / 100)} = ${bil(Rl)}.` }; },
+    () => { const Rl = R([800, 1000, 1200, 2000]), D = R([110, 120, 125, 150]), N = Rl * D / 100;
+      return { q: `Nominal GDP is ${bil(N)} and real GDP is ${bil(Rl)}. What is the GDP deflator?`, ...mk(D, [Rl / N * 100, D - 100, N - Rl, N / Rl], x => nf(x, 1)),
+        e: `Deflator = nominal ÷ real × 100 = ${nf(N)} ÷ ${nf(Rl)} × 100 = ${D}. Prices are ${D - 100}% above the base year.` }; }
+  ],
+  "price-index": [
+    () => { const B = R([200, 250, 400, 500]), I = R([105, 110, 120, 125, 150]), now = B * I / 100;
+      return { q: `A market basket cost ${usd(B)} in the base year and costs ${usd(now)} this year. What is this year's price index?`, ...mk(I, [now - B, B / now * 100, I - 100, now], x => nf(x, 1)),
+        e: `Price index = this year's cost ÷ base-year cost × 100 = ${usd(now)} ÷ ${usd(B)} × 100 = ${I}. The base year is always 100, so prices rose ${I - 100}%.` }; },
+    () => { const [c1, p] = R([[100, 5], [120, 5], [150, 2], [200, 5], [200, 10], [250, 4], [160, 25], [180, 5]]), c2 = c1 * (1 + p / 100);
+      return { q: `The consumer price index rises from ${c1} to ${nf(c2, 1)}. What is the inflation rate?`, ...mk(p, [c2 - c1, (c2 - c1) / c2 * 100, c2 - 100, c2 / c1], pc),
+        e: `Inflation rate = (new − old) ÷ old × 100 = (${nf(c2, 1)} − ${c1}) ÷ ${c1} × 100 = ${p}%. Trap: ${nf(c2 - c1, 1)} is the change in index points, not the percent change.` }; }
+  ],
+  "unemp-rate": [
+    () => { const Lf = R([100, 150, 160, 200, 250]), r = R([4, 5, 6, 8, 10]), U = Lf * r / 100, E = Lf - U, N = R([30, 40, 50]);
+      return { q: `A country has ${nf(E, 1)} million people employed, ${nf(U, 1)} million unemployed, and ${N} million adults not in the labor force. What is the unemployment rate?`, ...mk(r, [U / E * 100, U / (Lf + N) * 100, (U + N) / (Lf + N) * 100, 100 - r], pc),
+        e: `Labor force = employed + unemployed = ${Lf} million. Unemployment rate = ${nf(U, 1)} ÷ ${Lf} = ${r}%. The ${N} million outside the labor force (retirees, students, discouraged workers) aren't counted.` }; },
+    () => { const Lf = R([150, 160, 200]), r = R([5, 8, 10]), U = Lf * r / 100, E = Lf - U, N = R([40, 50]), lp = Lf / (Lf + N) * 100;
+      return { q: `A country has ${nf(E, 1)} million employed, ${nf(U, 1)} million unemployed, and ${N} million adults not in the labor force. What is the labor force participation rate?`, ...mk(lp, [E / (Lf + N) * 100, N / (Lf + N) * 100, E / Lf * 100, r], pc),
+        e: `Labor force = ${nf(E, 1)} + ${nf(U, 1)} = ${Lf} million. Adult population = ${Lf} + ${N} = ${Lf + N} million. Participation rate = ${Lf} ÷ ${Lf + N} = ${pc(lp)}.` }; }
+  ],
+  "loanable": [
+    () => { const i = R([5, 6, 7, 8, 9, 10, 12]), p = R([1, 2, 3, 4]), r = i - p;
+      return { q: `A bank charges a ${i}% nominal interest rate on a loan, and expected inflation is ${p}%. What is the real interest rate?`, ...mk(r, [i + p, p - i, i, p], pc),
+        e: `Real rate = nominal − expected inflation = ${i} − ${p} = ${r}%. If inflation turns out higher than expected, the lender loses and the borrower gains.` }; }
+  ],
+  "qtm": [
+    () => { const M = R([200, 400, 500, 800, 1000]), V = R([2, 3, 4, 5]);
+      return { q: `The money supply is ${bil(M)} and the velocity of money is ${V}. What is nominal GDP?`, ...mk(M * V, [M / V, M + V, M * V * 2, M], bil),
+        e: `Equation of exchange: M × V = P × Y, and P × Y is nominal GDP. ${nf(M)} × ${V} = ${bil(M * V)}.` }; },
+    () => { const x = R([5, 10, 20, 25]);
+      return { q: `Velocity and real output are constant. If the money supply grows by ${x}%, the quantity theory of money predicts the price level will`, ...mk(x, [0, x / 2, x * 2, 100 - x], v => v === 0 ? "not change" : "rise by " + pc(v)),
+        e: `M × V = P × Y. With V and Y fixed, P must grow at the same rate as M: ${x}%. That's the monetarist case that inflation comes from money growth.` }; }
+  ],
+  "rule70": [
+    () => { const g = R([1, 2, 3.5, 5, 7, 10]), r = 70 / g;
+      return { q: `Real GDP per capita grows at ${g}% per year. About how many years will it take to double?`, ...mk(r, [100 / g, 50 / g, 70, 7 * g], v => nf(v, 1) + " years"),
+        e: `Rule of 70: years to double ≈ 70 ÷ growth rate = 70 ÷ ${g} = ${nf(r, 1)} years.` }; },
+    () => { const y = R([10, 14, 20, 35, 70]), g = 70 / y;
+      return { q: `An economy's real GDP doubles in about ${y} years. What is its approximate annual growth rate?`, ...mk(g, [y / 70 * 10, 100 / y, y / 7, 70 - y], pc),
+        e: `Rule of 70 turned around: growth rate ≈ 70 ÷ doubling time = 70 ÷ ${y} = ${pc(g)}.` }; }
+  ],
+  "bonds": [
+    () => { const r = R([5, 10, 20, 25]), PV = R([400, 800, 1000, 2000]), FV = PV * (1 + r / 100);
+      return { q: `At a ${r}% annual interest rate, what is the present value of ${usd(FV)} to be received one year from now?`, ...mk(PV, [FV * (1 - r / 100), FV, FV * (1 + r / 100), FV - r], usd),
+        e: `Present value = future value ÷ (1 + r) = ${usd(FV)} ÷ ${nf(1 + r / 100)} = ${usd(PV)}. Money today is worth more than the same money later because it can earn interest.` }; }
+  ],
+  "scarcity-ppc": [
+    () => { const [g1, g2] = R(GOODS), X = R([10, 20, 30, 40]), k = R([0.5, 1.5, 2, 3, 4]), Y = X * k;
+      return { q: `Using all its resources, a country can produce either ${X} units of ${g1} or ${nf(Y)} units of ${g2}. What is the opportunity cost of producing one unit of ${g1}?`, ...mk(k, [X / Y, Y, X, Math.abs(Y - X)], v => nf(v) + " units of " + g2),
+        e: `Divide what you give up by what you get: ${nf(Y)} ${g2} ÷ ${X} ${g1} = ${nf(k)} ${g2} for each unit of ${g1}.` }; }
+  ],
+  "comp-adv": [
+    () => { const [g1, g2] = R(GOODS); let a1, a2, b1, b2;
+      do { a1 = R([2, 4, 6, 8, 10, 12]); a2 = R([2, 4, 6, 8, 10, 12]); b1 = R([2, 3, 4, 6, 8]); b2 = R([2, 3, 4, 6, 8]); } while (a2 / a1 === b2 / b1);
+      const oA = a2 / a1, oB = b2 / b1, aWins = oA < oB;
+      return { q: `In one hour, Country A can produce ${a1} ${g1} or ${a2} ${g2}. Country B can produce ${b1} ${g1} or ${b2} ${g2}. Which statement is correct?`,
+        o: [`A has the comparative advantage in ${g1}; B in ${g2}`, `B has the comparative advantage in ${g1}; A in ${g2}`, `A has the comparative advantage in both goods`, `B has the comparative advantage in both goods`, `Neither country gains from trade`], a: aWins ? 0 : 1,
+        e: `Cost of one unit of ${g1}: A gives up ${nf(oA)} ${g2}; B gives up ${nf(oB)} ${g2}. ${aWins ? "A" : "B"} has the lower cost, so it has the comparative advantage in ${g1}, and the other country has it in ${g2}. No country can have the comparative advantage in both goods.` }; }
+  ]
+};
+
+/* ---------- state ---------- */
+const KEY = "clepdrill.v1";
+let log = [], resetAt = 0, cur = null, logFilter = "all", logShown = 40;
+try { const d = JSON.parse(localStorage.getItem(KEY) || "{}"); log = Array.isArray(d.log) ? d.log : []; resetAt = d.resetAt || 0; } catch (e) {}
+const saveLocal = () => { try { localStorage.setItem(KEY, JSON.stringify({ log, resetAt })); } catch (e) {} };
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const wpick = items => { const t = items.reduce((s, x) => s + x[0], 0); let r = Math.random() * t; for (const x of items) { r -= x[0]; if (r <= 0) return x[1]; } return items[items.length - 1][1]; };
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+
+function conceptStats() {
+  const st = {};
+  for (const r of log) { const x = st[r.c] || (st[r.c] = { n: 0, ok: 0, rec: [] }); x.n++; if (r.ok) x.ok++; x.rec.push(r.ok ? 1 : 0); }
+  for (const c in st) st[c].rec = st[c].rec.slice(-8);
+  return st;
+}
+const missRate = x => x && x.rec.length ? 1 - x.rec.reduce((a, b) => a + b, 0) / x.rec.length : null;
+function conceptWeights(focus) {
+  const st = conceptStats(), last = log.length ? log[log.length - 1].c : null, per = {}, w = [];
+  Object.keys(CON).forEach(c => { per[CSEC[c]] = (per[CSEC[c]] || 0) + 1; });
+  for (const c of Object.keys(CON)) {
+    if (SEC[focus] && CSEC[c] !== focus) continue;
+    const s = CSEC[c], base = (SEC[s].w[0] + SEC[s].w[1]) / 2 / per[s], m = missRate(st[c]);
+    let v = focus === "weak" ? (m === null ? 0 : m * m) : base * (m === null ? 1.6 : 0.35 + 2.5 * m);
+    if (c === last) v *= 0.25;
+    if (v > 0) w.push([v, c]);
+  }
+  return w.length ? w : conceptWeights("all");
+}
+function pickQuestion(c) {
+  const n = log.length, seen = {};
+  log.forEach((r, i) => { seen[r.k] = { i, ok: r.ok }; });
+  const cands = [];
+  BANK.forEach((q, i) => {
+    if (q.c !== c) return;
+    const k = "b" + i, h = seen[k];
+    let w = !h ? 3 : h.ok ? (n - h.i < 30 ? 0.03 : 1) : (n - h.i < 4 ? 0.03 : 4);
+    if (cur && cur.k === k) w = 0;
+    if (w > 0) cands.push([w, () => ({ s: q.s, c, q: q.q, o: q.o, a: q.a, e: q.e, k, src: "bank" })]);
+  });
+  (GENS[c] || []).forEach((g, j) => cands.push([2, () => ({ ...g(), s: CSEC[c], c, k: "g:" + c + j, src: "gen" })]));
+  return wpick(cands)();
+}
+
+/* ---------- Claude-written questions (opt in) ---------- */
+let sample = null, aiOn = false, aiBusy = false, aiFails = 0;
+const aiQueue = [];
+function weakestIn(focus) {
+  const st = conceptStats();
+  const cs = Object.keys(CON).filter(c => !SEC[focus] || CSEC[c] === focus).map(c => [missRate(st[c]), c]).filter(x => x[0] !== null && x[0] > 0).sort((a, b) => b[0] - a[0]);
+  return cs.length ? R(cs.slice(0, 3))[1] : wpick(conceptWeights(focus));
+}
+async function aiFetch() {
+  if (!sample || !aiOn || aiBusy || aiQueue.length) return;
+  aiBusy = true; $("ainote").textContent = "Claude is writing a question on one of your weak spots…";
+  const c = weakestIn($("focus").value), ex = BANK.find(q => q.c === c);
+  const prompt = `You write practice questions for the CLEP Principles of Macroeconomics exam from College Board. Write ONE new multiple-choice question that tests this concept: "${CON[c][0]}" (exam section: ${SEC[CSEC[c]].name}). Rules: CLEP style; U.S. context; exactly five answer choices; exactly one clearly correct answer; no "all of the above" or "none of the above"; wrong choices should reflect common student mistakes; use standard current introductory macroeconomics as taught in AP Macroeconomics; any math must use clean numbers solvable without a calculator. Make it different from this existing question: "${ex ? ex.q : ""}". Reply with JSON only, in this shape: {"question": "...", "choices": ["...","...","...","...","..."], "answer": 0, "explanation": "2 or 3 sentences: why the answer is right and the trap in the most tempting wrong choice"}. "answer" is the index (0 to 4) of the correct choice.`;
+  try {
+    const v = await sample.json(prompt, { modelTier: "default" });
+    const ok = v && typeof v.question === "string" && Array.isArray(v.choices) && v.choices.length === 5 && Number.isInteger(+v.answer) && +v.answer >= 0 && +v.answer < 5 && typeof v.explanation === "string";
+    if (ok) { aiQueue.push({ s: CSEC[c], c, q: v.question, o: v.choices.map(String), a: +v.answer, e: v.explanation, k: "ai", src: "ai" }); aiFails = 0; $("ainote").textContent = "A new question from Claude is ready and will come up soon."; }
+    else throw { code: "bad" };
+  } catch (err) {
+    const code = err && err.code;
+    if (code === "not_granted") { aiOn = false; $("bAI").hidden = true; $("ainote").textContent = ""; }
+    else if (code === "rate_limited") { aiOn = false; $("ainote").textContent = "Claude is busy right now, so the drill is back to the built-in questions. Try again later."; }
+    else if (++aiFails >= 3) { aiOn = false; $("ainote").textContent = "Couldn't get questions from Claude; staying with the built-in questions."; }
+    else $("ainote").textContent = "";
+  } finally { aiBusy = false; aiBtn(); }
+}
+function aiBtn() { const b = $("bAI"); b.textContent = "Mix in new questions from Claude: " + (aiOn ? "on" : "off"); b.classList.toggle("on", aiOn); b.setAttribute("aria-pressed", aiOn); }
+
+/* ---------- flow ---------- */
+function next() {
+  const f = $("focus").value;
+  let q;
+  if (aiOn && aiQueue.length && Math.random() < 0.5) q = aiQueue.shift();
+  else q = pickQuestion(wpick(conceptWeights(f)));
+  cur = { ...q, perm: shuffle([0, 1, 2, 3, 4]), picked: null };
+  aiFetch();
+  renderQ();
+  const r = $("card").getBoundingClientRect();
+  if (r.top < 0) $("card").scrollIntoView({ block: "start" });
+}
+function answer(oi) {
+  if (!cur || cur.picked !== null) return;
+  cur.picked = oi;
+  const rec = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), kind: "ans", t: Date.now(), k: cur.k, src: cur.src, s: cur.s, c: cur.c, q: cur.q, pick: cur.o[oi], ans: cur.o[cur.a], ok: oi === cur.a };
+  log.push(rec); saveLocal(); saveRemote(rec);
+  renderQ(); renderSide(); renderLog();
+}
+function examNote(s, c) {
+  const w = SEC[s].w;
+  return `${SEC[s].name} is ${w[0]}–${w[1]}% of the exam, about ${Math.round(w[0] * 0.8)} to ${Math.round(w[1] * 0.8)} of the ~80 questions. ${CON[c][1]}`;
+}
+function renderQ() {
+  if (!cur) return;
+  $("qsec").innerHTML = `<b>${esc(SEC[cur.s].short)}</b> · ${esc(CON[cur.c][0])}`;
+  $("qsrc").textContent = cur.src === "gen" ? "Fresh numbers" : cur.src === "ai" ? "Written by Claude just now" : "Question bank";
+  $("qtext").textContent = cur.q;
+  const done = cur.picked !== null;
+  $("opts").innerHTML = cur.perm.map((oi, j) => {
+    let c = "";
+    if (done) c = oi === cur.a ? "right" : oi === cur.picked ? "wrong" : "dim";
+    return `<button data-o="${oi}" class="${c}" ${done ? "disabled" : ""}><b>${L[j]}</b><span>${esc(cur.o[oi])}</span></button>`;
+  }).join("");
+  const fb = $("fb");
+  if (done) {
+    const ok = cur.picked === cur.a, la = L[cur.perm.indexOf(cur.a)], lp = L[cur.perm.indexOf(cur.picked)];
+    fb.className = "show " + (ok ? "ok" : "no");
+    fb.innerHTML = `<div class="v">${ok ? "Right." : "Not this time."}</div>
+      <p><b>Answer: ${la}) ${esc(cur.o[cur.a])}</b>${ok ? "" : `<br><span class="muted">You picked ${lp}) ${esc(cur.o[cur.picked])}</span>`}</p>
+      <p><b>Why:</b> ${esc(cur.e)}</p>
+      <p class="exam"><b>On the exam:</b> ${esc(examNote(cur.s, cur.c))}</p>` + (cur.src === "ai" ? `<p class="small muted">Written by Claude just now. If this explanation disagrees with your study guide, trust the guide.</p>` : "");
+    $("bNext").disabled = false; $("bNext").focus({ preventScroll: true });
+  } else { fb.className = ""; fb.innerHTML = ""; $("bNext").disabled = true; }
+}
+function renderSide() {
+  const n = log.length, ok = log.filter(r => r.ok).length, l15 = log.slice(-15);
+  let streak = 0; for (let i = n - 1; i >= 0 && log[i].ok; i--) streak++;
+  $("stats").innerHTML = [[n, "questions answered"], [n ? pct(ok, n) + "%" : "–", "right, all time"], [l15.length ? pct(l15.filter(r => r.ok).length, l15.length) + "%" : "–", "right, last 15"], [streak, "in a row right now"]]
+    .map(x => `<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join("");
+  $("prog").innerHTML = ORDER.map(s => {
+    const all = log.filter(r => r.s === s), a = all.filter(r => r.ok).length, last = all.slice(-15), b = last.filter(r => r.ok).length, w = SEC[s].w;
+    return `<div class="sec"><div class="sech"><b>${SEC[s].short}</b><span>${w[0]}–${w[1]}% of exam</span></div>
+      <div class="bl"><span>Exam share</span><div class="bar w"><i style="width:${w[1] / 25 * 100}%"></i></div><em>${w[0]}–${w[1]}%</em></div>
+      <div class="bl"><span>All time</span><div class="bar a"><i style="width:${pct(a, all.length)}%"></i></div><em>${all.length ? pct(a, all.length) + "% of " + all.length : "not yet"}</em></div>
+      <div class="bl"><span>Last 15</span><div class="bar r"><i style="width:${pct(b, last.length)}%"></i></div><em>${last.length ? pct(b, last.length) + "% of " + last.length : "not yet"}</em></div></div>`;
+  }).join("");
+  const st = conceptStats();
+  const weak = Object.keys(st).map(c => [missRate(st[c]), c]).filter(x => x[0] > 0).sort((p, q) => q[0] - p[0] || st[q[1]].n - st[p[1]].n).slice(0, 6);
+  $("weak").innerHTML = weak.length ? weak.map(([m, c]) => `<div class="weak"><span>${esc(CON[c][0])} <span class="muted small">· ${esc(SEC[CSEC[c]].short)}</span></span><em>${st[c].ok} of ${st[c].n} right</em><div class="bar"><i style="width:${Math.round(m * 100)}%"></i></div></div>`).join("")
+    : `<p class="muted small">Nothing missed yet. Concepts you miss show up here, and the drill asks about them more often.</p>`;
+}
+function when(t) {
+  const d = new Date(t), now = new Date();
+  const tm = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? tm : d.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + tm;
+}
+function renderLog() {
+  const rows = log.map((r, i) => [r, i + 1]).filter(([r]) => logFilter === "all" || (logFilter === "ok") === !!r.ok).reverse();
+  $("logb").innerHTML = rows.slice(0, logShown).map(([r, i]) => `<tr><td>${i}</td><td>${esc(when(r.t))}</td><td>${esc(SEC[r.s] ? SEC[r.s].short : r.s)}</td><td>${esc(CON[r.c] ? CON[r.c][0] : r.c)}</td><td class="q">${esc(r.q)}</td><td>${esc(r.pick)}</td><td>${esc(r.ans)}</td><td class="${r.ok ? "ok" : "no"}">${r.ok ? "Right" : "Wrong"}</td></tr>`).join("");
+  $("logempty").hidden = rows.length > 0;
+  $("logempty").textContent = log.length ? "No answers match this filter." : "No answers yet. Your first one shows up here.";
+  $("bMore").hidden = rows.length <= logShown;
+}
+
+/* ---------- saving to the viewer's private storage ---------- */
+let db = null, col = null;
+function saveRemote(rec) { if (db && col) db.doc(col + "/" + rec.id).set(rec).catch(() => {}); }
+function saveNote(t) { $("savenote").textContent = t; }
+(async () => {
+  try {
+    if (!window.claude || !window.claude.use) return;
+    const [d, u] = await Promise.all([window.claude.use("db"), window.claude.use("user")]);
+    if (!d || !u) return;
+    const id = await u.id(); if (!id) return;
+    const path = "data/users/" + id;
+    const snap = await d.collection(path).get();
+    const have = new Set(log.map(r => r.id)), remote = new Set();
+    let rAt = resetAt;
+    for (const ds of snap.docs) { const v = ds.data(); if (!v) continue; if (v.kind === "settings") rAt = Math.max(rAt, v.resetAt || 0); else if (v.kind === "ans" && v.id) { remote.add(v.id); if (!have.has(v.id)) log.push({ ...v }); } }
+    resetAt = rAt; log = log.filter(r => r.t > resetAt).sort((p, q) => p.t - q.t);
+    db = d; col = path; saveLocal(); renderSide(); renderLog();
+    saveNote("Saved privately to your Claude account, so it follows you to other devices. Only you can see it.");
+    for (const r of log) if (!remote.has(r.id)) await d.doc(path + "/" + r.id).set(r);
+  } catch (e) { saveNote("Saved in this browser only."); }
+})();
+
+/* ---------- events ---------- */
+$("opts").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) answer(+b.dataset.o); });
+$("bNext").addEventListener("click", next);
+$("focus").addEventListener("change", next);
+$("bAI").addEventListener("click", () => { aiOn = !aiOn; aiBtn(); if (aiOn) aiFetch(); else { aiQueue.length = 0; $("ainote").textContent = ""; } });
+$("logf").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; logFilter = b.dataset.f; logShown = 40; [...$("logf").children].forEach(x => x.classList.toggle("on", x === b)); renderLog(); });
+$("bMore").addEventListener("click", () => { logShown += 40; renderLog(); });
+$("bReset").addEventListener("click", () => { $("confirm").hidden = false; });
+$("bNo").addEventListener("click", () => { $("confirm").hidden = true; });
+$("bYes").addEventListener("click", () => {
+  resetAt = Date.now(); log = []; saveLocal(); $("confirm").hidden = true;
+  if (db && col) db.doc(col + "/settings").set({ kind: "settings", resetAt }).catch(() => {});
+  renderSide(); renderLog();
+});
+document.addEventListener("keydown", e => {
+  if (!cur || e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("select,input,textarea"))) return;
+  const k = e.key.toUpperCase(); let j = "12345".indexOf(k); if (j < 0) j = L.indexOf(k);
+  if (j >= 0 && k.length === 1 && cur.picked === null) answer(cur.perm[j]);
+  else if (e.key === "Enter" && cur.picked !== null) { e.preventDefault(); next(); }
+});
+addEventListener("claude:export", e => e.detail.setRows("#logt", log.map((r, i) => ({
+  "#": String(i + 1), When: when(r.t), Section: SEC[r.s] ? SEC[r.s].name : r.s, Concept: CON[r.c] ? CON[r.c][0] : r.c, Question: r.q, "Your answer": r.pick, "Correct answer": r.ans, Result: r.ok ? "Right" : "Wrong"
+}))));
+if (window.claude && window.claude.use) window.claude.use("sample").then(s => { if (s) { sample = s; $("bAI").hidden = false; aiBtn(); } }).catch(() => {});
+
+window.claude?.hot?.snapshot?.(() => ({ cur }));
+const boot = d => { renderSide(); renderLog(); if (d && d.cur && d.cur.q && CON[d.cur.c]) { cur = d.cur; renderQ(); } else next(); };
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>

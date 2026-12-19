@@ -476,3 +476,17 @@ Q("F", "The Federal Reserve's 'dual mandate' from Congress is to pursue",
 Q("F", "Members of the Federal Reserve Board of Governors serve 14-year terms mainly to",
   ["match the length of a Senate term", "protect monetary policy from short-term political pressure", "let each President appoint the whole board", "align with the business cycle", "allow the Treasury to control interest rates"], 1,
   "Long, staggered terms keep the Fed independent, so it can make unpopular choices (like raising rates to fight inflation) without election pressure.", "concept");
+
+/* ============ CONCEPT TAGS (used by the drill page to find weak spots) ============ */
+var CONCEPT_IDX = {
+  "fiscal":[0,19,24], "monetary":[1,15,25,29], "policymix":[20,28], "phillips":[2,3,21,22,23,139],
+  "unemp-types":[8,9,10,11], "inflation":[4,12,13,14], "crowding":[5,6,7], "longrun":[16,17], "schools":[18,26,27],
+  "mm":[30,31,32,33,50,53,54], "money-basics":[34,35,36,37,51,52], "bonds":[38,133,134,135], "fed-tools":[39,40,41,49,149],
+  "fed-structure":[55,150,151], "money-market":[42,43,56], "loanable":[44,45,46], "qtm":[47,48],
+  "gdp-count":[57,58,59,69,70,73,75], "gdp-calc":[60,61,62,71,72,76], "price-index":[63,64,68,136,148], "unemp-rate":[65,66,67], "cycle":[74,107],
+  "multipliers":[77,78,79,80,81,82,83,84,93,138], "ad-shifts":[85,86,94], "as-shifts":[87,88,92,137], "adas-outcomes":[89,90,91,95],
+  "scarcity-ppc":[96,97,98,99,100,106], "comp-adv":[101,102,103,140,141], "supply-demand":[105,108,142], "price-controls":[104,125,130,143],
+  "rule70":[109,110], "growth":[111,112,113,114,115,116,117,118],
+  "fx":[119,123,124,128,131,147], "bop":[121,122,129,132,145,146], "capital-flows":[120,126,127,144]
+};
+for (var ck in CONCEPT_IDX) CONCEPT_IDX[ck].forEach(function (i) { BANK[i].c = ck; });
