@@ -67,7 +67,14 @@ button:disabled{opacity:.45;cursor:default}
 .weak{display:grid;grid-template-columns:minmax(0,1fr) 7em;gap:2px 10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:15px}
 .weak .bar{grid-column:1/-1;height:6px}.weak .bar i{background:var(--red)}
 .weak em{font-style:normal;text-align:right;color:var(--grey);font-size:14px}
-#log{border-top:8px solid var(--ink)}
+#log,#acronyms{border-top:8px solid var(--ink)}
+.gl{columns:330px 3;column-gap:44px;margin-top:10px}
+.gg{break-inside:avoid}
+.gg h3{font-stretch:112%;font-weight:800;font-size:18px;margin:16px 0 4px}
+.gi{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.gi b{font-stretch:112%;font-weight:800}
+.gi span span{color:var(--grey)}
+.trip{background:var(--panel);padding:12px 16px;border-left:6px solid var(--red);max-width:none}
 .loghd{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between;margin-bottom:6px}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
@@ -85,7 +92,7 @@ td.ok{color:var(--ok);font-weight:700}td.no{color:var(--red);font-weight:700}
 
 <header class="band top">
 <div class="wrap">
-<div class="hd"><h1>CLEP Macro drill</h1><a class="small" href="https://claude.ai/artifact/2pHbJ7iqg3RYj4C21N4h59">Open the study guide</a></div>
+<div class="hd"><h1>CLEP Macro drill</h1><span class="small"><a href="#acronyms">Acronyms</a> · <a href="https://claude.ai/artifact/2pHbJ7iqg3RYj4C21N4h59">Open the study guide</a></span></div>
 <p class="lede">Answer, see why, repeat. It never runs out, and it keeps coming back to the concepts you miss.</p>
 <div class="facts" id="stats"></div>
 </div>
@@ -125,6 +132,14 @@ td.ok{color:var(--ok);font-weight:700}td.no{color:var(--red);font-weight:700}
 </aside>
 </div>
 </main>
+
+<section class="band" id="acronyms">
+<div class="wrap">
+<h2>Acronyms and letters</h2>
+<p class="trip"><b>The ones that trip people up:</b> M means imports in the GDP formula but the money supply in M × V = P × Y. I is business investment (equipment, buildings, inventories), never buying stock; lowercase i is the interest rate. G is government purchases only, never transfer payments like Social Security.</p>
+<div class="gl" id="gloss"></div>
+</div>
+</section>
 
 <section class="band" id="log">
 <div class="wrap">
@@ -193,6 +208,17 @@ const CON = {
 };
 const CSEC = {};
 BANK.forEach(q => { CSEC[q.c] = q.s; });
+
+const GLOSS = [
+  ["About the exam", [["CLEP", "College-Level Examination Program", "the College Board program that runs your exam"], ["ACE", "American Council on Education", "recommends 3 credits for a score of 50"], ["AP", "Advanced Placement", "AP Macro covers nearly the same material, so AP study materials work"], ["DANTES", "Defense Activity for Non-Traditional Education Support", "pays CLEP fees for military members"]]],
+  ["Measuring the economy", [["GDP", "Gross domestic product", "market value of all final goods and services produced inside a country in a year"], ["GNP / GNI", "Gross national product / income", "output by a country's citizens and firms anywhere in the world"], ["CPI", "Consumer price index", "price of a fixed basket of consumer goods; measures inflation"], ["LF", "Labor force", "employed + unemployed (working or actively looking)"], ["LFPR", "Labor force participation rate", "labor force ÷ adult population"]]],
+  ["GDP = C + I + G + (X − M)", [["C", "Consumption", "household spending"], ["I", "Investment", "business equipment, new buildings and houses, inventories; not stocks"], ["G", "Government purchases", "not transfer payments"], ["X", "Exports", ""], ["M", "Imports", "in this formula only; in M × V = P × Y, M is money"], ["NX", "Net exports", "X − M"]]],
+  ["AD/AS and multipliers", [["AD", "Aggregate demand", "total spending at each price level"], ["AS", "Aggregate supply", "total output at each price level"], ["SRAS", "Short-run aggregate supply", "slopes up; shifts when input costs change"], ["LRAS", "Long-run aggregate supply", "vertical at full-employment output"], ["PL", "Price level", "vertical axis of the AD/AS graph"], ["Yf", "Full-employment (potential) output", "where LRAS sits"], ["MPC", "Marginal propensity to consume", "share of each extra dollar of income that gets spent"], ["MPS", "Marginal propensity to save", "share that gets saved; MPC + MPS = 1"], ["T", "Taxes", "as in the tax multiplier"]]],
+  ["Inflation and unemployment", [["SRPC", "Short-run Phillips curve", "slopes down: lower unemployment, higher inflation"], ["LRPC", "Long-run Phillips curve", "vertical at the natural rate"], ["u*", "Natural rate of unemployment", "frictional + structural"]]],
+  ["Money and the Fed", [["Fed", "Federal Reserve", "the U.S. central bank; runs monetary policy"], ["FOMC", "Federal Open Market Committee", "the Fed group that sets monetary policy"], ["OMO", "Open market operations", "the Fed buying or selling government bonds"], ["IORB", "Interest on reserve balances", "rate the Fed pays banks on reserves; its main tool today"], ["RR / rr", "Reserve requirement / ratio", "share of deposits banks hold back; money multiplier = 1 ÷ rr"], ["M1", "Narrow money supply", "currency + checking deposits + savings deposits"], ["M2", "Broad money supply", "M1 + small CDs and money-market funds"], ["CD", "Certificate of deposit", "a time deposit; in M2, not M1"], ["MS / MD", "Money supply / money demand", "the two curves in the money-market graph"], ["i", "Nominal interest rate", "set in the money market"], ["r", "Real interest rate", "nominal minus expected inflation; set in loanable funds (also the rate in present value)"]]],
+  ["M × V = P × Y", [["M", "Money supply", ""], ["V", "Velocity", "how many times each dollar is spent per year"], ["P", "Price level", ""], ["Y", "Real output (real GDP)", "P × Y is nominal GDP"]]],
+  ["International", [["BOP", "Balance of payments", "record of all transactions with the rest of the world"], ["CA", "Current account", "goods, services, investment income, transfers"], ["FA", "Financial account", "buying and selling assets; formerly the capital account"], ["FX", "Foreign exchange", "the market where currencies are traded"]]]
+];
 
 /* ---------- fresh-number generators (infinite variants) ---------- */
 const R = a => a[Math.floor(Math.random() * a.length)];
@@ -300,6 +326,8 @@ const GENS = {
         e: `Cost of one unit of ${g1}: A gives up ${nf(oA)} ${g2}; B gives up ${nf(oB)} ${g2}. ${aWins ? "A" : "B"} has the lower cost, so it has the comparative advantage in ${g1}, and the other country has it in ${g2}. No country can have the comparative advantage in both goods.` }; }
   ]
 };
+
+$("gloss").innerHTML = GLOSS.map(([h, rows]) => `<div class="gg"><h3>${h}</h3>` + rows.map(([a, b, c]) => `<div class="gi"><b>${a}</b><span>${b}${c ? ` <span>· ${c}</span>` : ""}</span></div>`).join("") + `</div>`).join("");
 
 /* ---------- state ---------- */
 const KEY = "clepdrill.v1";
